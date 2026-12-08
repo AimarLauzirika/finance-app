@@ -75,6 +75,16 @@ const ActiveAccounts: React.FC = () => {
     return map;
   }, [state.activeAccounts]);
 
+  const payoutCountsByAccountId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    state.transactions.forEach((transaction) => {
+      if (transaction.type === 'payout' && transaction.my_account_id) {
+        counts[transaction.my_account_id] = (counts[transaction.my_account_id] ?? 0) + 1;
+      }
+    });
+    return counts;
+  }, [state.transactions]);
+
   const companiesById = useMemo(() => {
     const map: Record<number, string> = {};
     state.companies.forEach((c) => {
@@ -203,6 +213,7 @@ const ActiveAccounts: React.FC = () => {
     const accountName = account?.name ?? 'Desconocida';
     const companyShortName = account ? companiesById[account.company_id] ?? 'Unknown' : 'Unknown';
     const companyName = account ? companiesByIdLong[account.company_id] ?? 'Unknown' : 'Unknown';
+    const payoutCount = payoutCountsByAccountId[myAccount.id] ?? 0;
 
     const progress = activeAccount?.target_account
       ? (activeAccount.balance - (activeAccount.current_mdd ?? 0)) / (activeAccount.target_account - (activeAccount.current_mdd ?? 0))
@@ -316,16 +327,7 @@ const ActiveAccounts: React.FC = () => {
           )}
         </td>
         <td className="px-4 py-3">
-          {editingRef === myAccount.ref ? (
-            <input
-              type="date"
-              value={editValues.withdrawal_date ?? activeAccount.withdrawal_date}
-              onChange={(e) => setEditValues(prev => ({ ...prev, withdrawal_date: e.target.value }))}
-              className="rounded bg-gray-900 px-2 py-1 text-gray-200"
-            />
-          ) : (
-            <span className="text-gray-300">{activeAccount.withdrawal_date}</span>
-          )}
+          <span className="text-gray-300">{payoutCount}</span>
         </td>
         <td className="px-4 py-3 text-right">
           {editingRef === myAccount.ref ? (
@@ -696,7 +698,7 @@ const ActiveAccounts: React.FC = () => {
                     <th className="px-4 py-3 text-left text-gray-300 font-semibold">Fase</th>
                     <th className="px-4 py-3 text-left text-gray-300 font-semibold">Ref</th>
                     <th className="px-4 py-3 text-left text-gray-300 font-semibold">Último Trade</th>
-                    <th className="px-4 py-3 text-left text-gray-300 font-semibold">Fecha Retiro</th>
+                    <th className="px-4 py-3 text-left text-gray-300 font-semibold">Retiros</th>
                     <th className="px-4 py-3 text-right text-gray-300 font-semibold">MDD</th>
                     <th className="px-4 py-3 text-right text-gray-300 font-semibold">Balance</th>
                     <th className="px-4 py-3 text-right text-gray-300 font-semibold">Target</th>

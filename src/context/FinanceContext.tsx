@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
-import type { FinanceState, Transaction, MyAccount, AccountTable, Company, ActiveAccount, BankAccount, FundResult, EconomicEvent } from '../types';
+import type { FinanceState, Transaction, MyAccount, AccountTable, Company, ActiveAccount, BankAccount, EconomicEvent } from '../types';
 import { FinanceContext } from './FinanceContextObject';
 import { supabase } from '../lib/supabase';
 
@@ -12,7 +12,6 @@ const initialState: FinanceState = {
   companies: [],
   activeAccounts: [],
   bankAccounts: [],
-  fundResults: [],
   economicEvents: [],
 };
 
@@ -24,10 +23,9 @@ const getInitialData = async (): Promise<{
   companies: Company[];
   activeAccounts: ActiveAccount[];
   bankAccounts: BankAccount[];
-  fundResults: FundResult[];
   economicEvents: EconomicEvent[];
 }> => {
-  const [transactionsRes, myAccountsRes, accountsRes, companiesRes, activeAccountsRes, bankAccountsRes, fundResultsRes, economicEventsRes] = await Promise.all([
+  const [transactionsRes, myAccountsRes, accountsRes, companiesRes, activeAccountsRes, bankAccountsRes, economicEventsRes] = await Promise.all([
     supabase
       .from('transactions')
       .select('*')
@@ -49,9 +47,6 @@ const getInitialData = async (): Promise<{
       .from('bank_accounts')
       .select('*')
       .order('date', { ascending: false }),
-    supabase
-      .from('fund_results')
-      .select('*'),
     supabase
       .from('economic_events')
       .select('*'),
@@ -110,15 +105,6 @@ const getInitialData = async (): Promise<{
     plane_usd: b.plane_usd,
   }));
 
-  const fundResults = (fundResultsRes.data || []).map((f: any) => ({
-    id: f.id,
-    account_id: f.account_id,
-    criteria: f.criteria,
-    tp: f.tp,
-    sl: f.sl,
-    cut_profit: f.cut_profit,
-  }));
-
   const economicEvents = (economicEventsRes.data || []).map((e: any) => ({
     id: e.id,
     date: e.date,
@@ -126,7 +112,7 @@ const getInitialData = async (): Promise<{
     title: e.title,
   }));
 
-  return { transactions, myAccounts, accounts, companies, activeAccounts, bankAccounts, fundResults, economicEvents };
+  return { transactions, myAccounts, accounts, companies, activeAccounts, bankAccounts, economicEvents };
 };
 
 
@@ -136,7 +122,7 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
 
   useEffect(() => {
     const loadData = async () => {
-      const { transactions, myAccounts, accounts, companies, activeAccounts, bankAccounts, fundResults, economicEvents } = await getInitialData();
+      const { transactions, myAccounts, accounts, companies, activeAccounts, bankAccounts, economicEvents } = await getInitialData();
       setState({
         transactions,
         myAccounts,
@@ -144,7 +130,6 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
         companies,
         activeAccounts,
         bankAccounts,
-        fundResults,
         economicEvents,
       });
     };

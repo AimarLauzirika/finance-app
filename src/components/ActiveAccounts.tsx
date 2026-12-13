@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pencil, PlusCircle, Save, X, Trash2 } from 'lucide-react';
 import { useFinance } from '../hooks/useFinance';
-import type { ActiveAccount, AccountTable, Company, FundResult, MyAccount } from '../types';
+import type { ActiveAccount, AccountTable, Company, MyAccount } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { isToday, format, isFuture } from 'date-fns';
 
@@ -108,15 +108,6 @@ const ActiveAccounts: React.FC = () => {
     });
     return map;
   }, [state.companies]);
-
-  const fundResultsMap = useMemo(() => {
-    const map: Record<string, FundResult> = {};
-    state.fundResults.forEach((f: FundResult) => {
-      const key = `${f.account_id}-${f.criteria}`;
-      map[key] = f;
-    });
-    return map;
-  }, [state.fundResults]);
 
   // Get economic events for today
   const todaysEvents = useMemo(() => {
@@ -459,14 +450,10 @@ const ActiveAccounts: React.FC = () => {
       ? (activeAccount.balance - (activeAccount.current_mdd ?? 0)) / (activeAccount.target_account - (activeAccount.current_mdd ?? 0))
       : 0;
 
-    // Get fund result: fund_results.account_id = accounts.id and fund_results.criteria = my_active_accounts.criteria
-    const fundKey = `${account?.id}-${activeAccount?.criteria}`;
-    const fundResult = fundResultsMap[fundKey];
-
     if (!activeAccount) {
       return (
         <tr key={myAccount.id} className="border-b border-gray-700 hover:bg-gray-800">
-          <td colSpan={11} className="px-4 py-3">
+          <td colSpan={10} className="px-4 py-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
                 {account && account.company_id && (
@@ -554,20 +541,7 @@ const ActiveAccounts: React.FC = () => {
         <td className="px-4 py-3 text-gray-300">{myAccount.ref}</td>
         <td className="px-4 py-3 text-gray-300">{activeAccount.criteria ?? '-'}</td>
         <td className="px-4 py-3 text-center">
-          {fundResult ? (
-            <span className="text-gray-300">{fundResult.tp} - {fundResult.sl}</span>
-          ) : (
-            <span className="text-gray-500">-</span>
-          )}
-        </td>
-        <td className="px-4 py-3 text-center">
-          {fundResult && fundResult.cut_profit !== undefined ? (
-            <span className={fundResult.cut_profit ? 'text-green-400' : 'text-gray-300'}>
-              {fundResult.cut_profit ? 'Sí' : 'No'}
-            </span>
-          ) : (
-            <span className="text-gray-500">-</span>
-          )}
+          <span className="text-gray-500">-</span>
         </td>
         <td className={`px-4 py-3 text-center ${hasNews ? 'text-red-400' : 'text-gray-300'}`}>
           {hasNews ? `${account?.news_minutes} min` : '-'}
@@ -720,7 +694,6 @@ const ActiveAccounts: React.FC = () => {
                     <th className="px-4 py-3 text-left text-gray-300 font-semibold">Ref</th>
                     <th className="px-4 py-3 text-left text-gray-300 font-semibold">Criterio</th>
                     <th className="px-4 py-3 text-center text-gray-300 font-semibold">TP - SL</th>
-                    <th className="px-4 py-3 text-center text-gray-300 font-semibold">Cortar B.</th>
                     <th className="px-4 py-3 text-center text-gray-300 font-semibold">Noticias</th>
                     <th className="px-4 py-3 text-center text-gray-300 font-semibold">Cierre</th>
                     <th className="px-4 py-3 text-center text-gray-300 font-semibold">DDD</th>

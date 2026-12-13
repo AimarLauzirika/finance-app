@@ -54,18 +54,6 @@ export interface ActiveAccount {
   profit_days?: number;
 }
 
-export interface FundResult {
-  id?: number;
-  account_id: number;
-  criteria: string;
-  tp: number;
-  sl: number;
-  current_mdd: number;
-  target_account: number;
-  profit_days?: number;
-  cut_profit?: boolean;
-}
-
 export interface BankAccount {
   id?: string;
   date: string; // YYYY-MM-DD
@@ -88,7 +76,6 @@ export interface FinanceState {
   companies: Company[];
   activeAccounts: ActiveAccount[];
   bankAccounts: BankAccount[];
-  fundResults: FundResult[];
   economicEvents: EconomicEvent[];
 }
 

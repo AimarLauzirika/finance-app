@@ -4,6 +4,7 @@ import { useFinance } from '../hooks/useFinance';
 import type { ActiveAccount, AccountTable, Company, MyAccount } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { isToday, format, isFuture } from 'date-fns';
+import NinjaTraderAccountsTable from './NinjaTraderAccountsTable';
 
 // Convert event time from database format (HH:mm:ss±offset) to local timezone
 const convertEventTimeToLocal = (timeStr: string): string => {
@@ -738,6 +739,8 @@ const ActiveAccounts: React.FC = () => {
           </>
         )}
       </div>
+
+      <NinjaTraderAccountsTable />
     </div>
   );
 };

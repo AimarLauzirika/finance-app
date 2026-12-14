@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pencil, PlusCircle, Save, X, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Pencil, PlusCircle, Save, X, Trash2 } from 'lucide-react';
 import { useFinance } from '../hooks/useFinance';
 import type { ActiveAccount, AccountTable, Company, MyAccount } from '../types';
 import { formatCurrency } from '../utils/formatters';
@@ -42,6 +42,18 @@ const ActiveAccounts: React.FC = () => {
   const [mode, setMode] = useState<'estado' | 'operativa'>('estado');
   const [editingRef, setEditingRef] = useState<string | null>(null);
   const [editValues, setEditValues] = useState<Partial<ActiveAccount>>({});
+  const [entryDirection, setEntryDirection] = useState<'Largo' | 'Corto' | null>(null);
+  const [isGeneratingEntry, setIsGeneratingEntry] = useState(false);
+
+  const generateEntry = () => {
+    const [randomValue] = crypto.getRandomValues(new Uint8Array(1));
+    const newEntryDirection = (randomValue & 1) === 0 ? 'Largo' : 'Corto';
+    setIsGeneratingEntry(true);
+    window.setTimeout(() => {
+      setEntryDirection(newEntryDirection);
+      setIsGeneratingEntry(false);
+    }, 500);
+  };
 
   const activeMyAccounts = useMemo(() => {
     const filtered = state.myAccounts.filter(a => a.state === 'active');
@@ -618,10 +630,27 @@ const ActiveAccounts: React.FC = () => {
           <p className="text-gray-500">Por definir</p>
         </div>
 
-        {/* Middle section - Next withdrawal date */}
+        {/* Middle section - Entry signal */}
         <div className="bg-gray-900 p-4 rounded-lg shadow-md">
-          <h3 className="text-sm text-gray-400 font-semibold mb-3">Próximo Retiro</h3>
-          <p className="text-gray-500">Por definir</p>
+          <h3 className="text-sm text-gray-400 font-semibold mb-3">Entrada</h3>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={generateEntry}
+              disabled={isGeneratingEntry}
+              className="rounded bg-blue-600 px-3 py-1 text-sm font-medium text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              Generar
+            </button>
+            {isGeneratingEntry ? (
+              <span aria-live="polite" className="text-gray-300">Generando</span>
+            ) : entryDirection && (
+              <span aria-live="polite" className={`flex items-center gap-2 font-semibold ${entryDirection === 'Largo' ? 'text-green-400' : 'text-red-400'}`}>
+                {entryDirection}
+                {entryDirection === 'Largo' ? <ArrowUp size={18} /> : <ArrowDown size={18} />}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Right section - Economic events */}

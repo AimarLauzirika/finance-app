@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Pencil, PlusCircle, Save, X, Trash2 } from 'lucide-react';
 import { useFinance } from '../hooks/useFinance';
 import type { ActiveAccount, AccountTable, Company, MyAccount } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { isToday, format, isFuture } from 'date-fns';
 import NinjaTraderAccountsTable from './NinjaTraderAccountsTable';
+import type { NinjaTraderAccountSnapshot } from '../lib/ninjaTraderBridge';
 
 // Convert event time from database format (HH:mm:ss±offset) to local timezone
 const convertEventTimeToLocal = (timeStr: string): string => {
@@ -45,6 +46,44 @@ const ActiveAccounts: React.FC = () => {
   const [editValues, setEditValues] = useState<Partial<ActiveAccount>>({});
   const [entryDirection, setEntryDirection] = useState<'Largo' | 'Corto' | null>(null);
   const [isGeneratingEntry, setIsGeneratingEntry] = useState(false);
+  const [ninjaTraderConnectionByDisplayName, setNinjaTraderConnectionByDisplayName] = useState<Record<string, boolean>>({});
+
+  const handleNinjaTraderSnapshot = useCallback((accounts: NinjaTraderAccountSnapshot[]) => {
+    const connectionByDisplayName: Record<string, boolean> = {};
+    accounts.forEach((account) => {
+      if (!(account.accountName in connectionByDisplayName)) {
+        connectionByDisplayName[account.accountName] = true;
+      }
+      connectionByDisplayName[account.accountName] =
+        connectionByDisplayName[account.accountName] && account.connectionStatus === 'Connected';
+    });
+    setNinjaTraderConnectionByDisplayName(previous => {
+      const previousNames = Object.keys(previous);
+      const currentNames = Object.keys(connectionByDisplayName);
+      if (
+        previousNames.length === currentNames.length
+        && currentNames.every(name => previous[name] === connectionByDisplayName[name])
+      ) {
+        return previous;
+      }
+      return connectionByDisplayName;
+    });
+  }, []);
+
+  const renderNinjaTraderIndicator = (activeAccount?: ActiveAccount) => {
+    if (!activeAccount?.nt_display_name) {
+      return null;
+    }
+
+    const isConnected = ninjaTraderConnectionByDisplayName[activeAccount.nt_display_name] === true;
+    return (
+      <span
+        aria-label={`Cuenta NinjaTrader ${activeAccount.nt_display_name}: ${isConnected ? 'conectada' : 'desconectada'}`}
+        title={`NinjaTrader: ${activeAccount.nt_display_name} (${isConnected ? 'conectada' : 'desconectada'})`}
+        className={`h-2.5 w-2.5 flex-shrink-0 rounded-full ${isConnected ? 'bg-green-400 shadow-[0_0_8px_2px_rgba(74,222,128,0.65)]' : 'bg-green-950'}`}
+      />
+    );
+  };
 
   const generateEntry = () => {
     const [randomValue] = crypto.getRandomValues(new Uint8Array(1));
@@ -229,6 +268,7 @@ const ActiveAccounts: React.FC = () => {
           <td colSpan={11} className="px-4 py-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
+                {renderNinjaTraderIndicator(activeAccount)}
                 {shouldShowPulseIndicator(myAccount) && (
                   <div className="relative flex-shrink-0">
                     <div className="w-2 h-2 bg-red-500 rounded-full pulse-indicator"></div>
@@ -280,6 +320,7 @@ const ActiveAccounts: React.FC = () => {
       <tr key={myAccount.id} className={`border-b border-gray-600 ${isToday(activeAccount.last_trade) || (progress >= 1 && minDaysMet) ? 'bg-gray-700' : 'bg-transparent'} hover:bg-gray-800`}>
         <td className="px-4 py-3">
           <div className="flex items-center gap-3">
+            {renderNinjaTraderIndicator(activeAccount)}
             {shouldShowPulseIndicator(myAccount) && (
               <div className="relative flex-shrink-0">
                 <div className="w-2 h-2 bg-red-500 rounded-full pulse-indicator"></div>
@@ -317,7 +358,12 @@ const ActiveAccounts: React.FC = () => {
             <div className={`rounded text-center ${stage[0] === 'e' ? 'bg-amber-600 text-gray-900' : 'bg-indigo-700'}`}>{activeAccount.stage}</div>
           )}
         </td>
-        <td className="px-4 py-3 text-gray-300">{myAccount.ref}</td>
+        <td className="px-4 py-3">
+          <div className="text-gray-300">{myAccount.ref}</div>
+          {activeAccount.nt_display_name && (
+            <div className="text-xs text-gray-500">{activeAccount.nt_display_name}</div>
+          )}
+        </td>
         <td className="px-4 py-3">
           {editingRef === myAccount.ref ? (
             <input
@@ -469,6 +515,7 @@ const ActiveAccounts: React.FC = () => {
           <td colSpan={10} className="px-4 py-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
+                {renderNinjaTraderIndicator(activeAccount)}
                 {account && account.company_id && (
                   <img
                     src={`/logos/${companyShortName}.png`}
@@ -527,6 +574,7 @@ const ActiveAccounts: React.FC = () => {
       <tr key={myAccount.id} className={`border-b border-gray-600 ${isToday(activeAccount.last_trade) || isFuture(activeAccount.last_trade) || (progress >= 1 && minDaysMet) ? 'bg-gray-700' : 'bg-transparent'} hover:bg-gray-800`}>
         <td className="px-4 py-3">
           <div className="flex items-center gap-3">
+            {renderNinjaTraderIndicator(activeAccount)}
             {shouldShowPulseIndicator(myAccount) && (
               <div className="relative flex-shrink-0">
                 <div className="w-2 h-2 bg-red-500 rounded-full pulse-indicator"></div>
@@ -551,7 +599,12 @@ const ActiveAccounts: React.FC = () => {
         <td className="px-4 py-3 text-gray-300">
           <div className={`rounded text-center ${stage[0] === 'e' ? 'bg-amber-600 text-gray-900' : 'bg-indigo-700'}`}>{activeAccount.stage}</div>
         </td>
-        <td className="px-4 py-3 text-gray-300">{myAccount.ref}</td>
+        <td className="px-4 py-3">
+          <div className="text-gray-300">{myAccount.ref}</div>
+          {activeAccount.nt_display_name && (
+            <div className="text-xs text-gray-500">{activeAccount.nt_display_name}</div>
+          )}
+        </td>
         <td className="px-4 py-3 text-gray-300">{activeAccount.criteria ?? '-'}</td>
         <td className="px-4 py-3 text-center">
           <span className="text-gray-500">-</span>
@@ -740,7 +793,7 @@ const ActiveAccounts: React.FC = () => {
         )}
       </div>
 
-      <NinjaTraderAccountsTable />
+      <NinjaTraderAccountsTable onAccountsSnapshot={handleNinjaTraderSnapshot} />
     </div>
   );
 };

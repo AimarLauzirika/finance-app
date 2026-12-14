@@ -52,6 +52,7 @@ export interface ActiveAccount {
   current_mdd?: number;
   target_account?: number;
   profit_days?: number;
+  nt_display_name?: string | null;
 }
 
 export interface BankAccount {
@@ -92,6 +93,7 @@ export type FinanceContextValue = {
   updateTransaction: (id: string, updates: Partial<Omit<Transaction, 'id'>>) => Promise<void>;
   addActiveAccount: (account: ActiveAccount) => Promise<void>;
   updateActiveAccount: (ref: string, updates: Partial<Omit<ActiveAccount, 'ref'>>) => Promise<void>;
+  assignNinjaTraderAccount: (ref: string, displayName: string | null) => Promise<void>;
   closeAccount: (ref: string) => Promise<void>;
   balance: number;
   profit: number;

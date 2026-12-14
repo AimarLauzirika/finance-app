@@ -93,6 +93,7 @@ const getInitialData = async (): Promise<{
     target_account: a.target_account,
     profit_days: a.profit_days,
     criteria: a.criteria,
+    nt_display_name: a.nt_display_name ?? null,
   }));
 
   const accounts = accountsRes.data || [];
@@ -276,6 +277,31 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
     }));
   };
 
+  const assignNinjaTraderAccount = async (ref: string, displayName: string | null) => {
+    const { error } = await supabase.rpc('assign_ninja_trader_account', {
+      p_ref: ref,
+      p_nt_display_name: displayName,
+    });
+
+    if (error) {
+      console.error('Error assigning NinjaTrader account:', error);
+      throw new Error(`No se pudo guardar la asignación de NinjaTrader: ${error.message}`);
+    }
+
+    setState(prev => ({
+      ...prev,
+      activeAccounts: prev.activeAccounts.map(account => {
+        if (account.ref === ref) {
+          return { ...account, nt_display_name: displayName };
+        }
+        if (displayName && account.nt_display_name === displayName) {
+          return { ...account, nt_display_name: null };
+        }
+        return account;
+      }),
+    }));
+  };
+
   const addActiveAccount = async (account: ActiveAccount) => {
     const { data, error } = await supabase
       .from('my_active_accounts')
@@ -299,6 +325,7 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
         current_mdd: data.current_mdd,
         target_account: data.target_account,
         profit_days: data.profit_days,
+        nt_display_name: data.nt_display_name ?? null,
       }],
     }));
   };
@@ -358,6 +385,7 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
       updateTransaction,
       addActiveAccount,
       updateActiveAccount,
+      assignNinjaTraderAccount,
       closeAccount,
       balance,
       profit,

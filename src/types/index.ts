@@ -22,6 +22,9 @@ export interface AccountTable {
   id: number;
   name: string;
   company_id: number;
+  initial_balance?: number | null;
+  eval1_id?: number | null;
+  funded_id?: number | null;
   f_min_profit_days?: number;
   e_min_profit_days?: number;
   e_min_days?: number;
@@ -30,6 +33,13 @@ export interface AccountTable {
   news_minutes?: number;
   e_ddd_usd?: number;
   f_ddd_usd?: number;
+}
+
+export interface MddConfiguration {
+  id: number;
+  mdd_type: string | null;
+  mdd_usd: number | null;
+  highest_mdd_account: number | null;
 }
 
 export interface MyAccount {

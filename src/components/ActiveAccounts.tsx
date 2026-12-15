@@ -1,11 +1,12 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Pencil, PlusCircle, RefreshCw, Save, X, Trash2 } from 'lucide-react';
 import { useFinance } from '../hooks/useFinance';
-import type { ActiveAccount, AccountTable, Company, MyAccount } from '../types';
+import type { ActiveAccount, AccountTable, Company, MddConfiguration, MyAccount } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { isToday, format, isFuture } from 'date-fns';
 import NinjaTraderAccountsTable from './NinjaTraderAccountsTable';
 import type { NinjaTraderAccountSnapshot } from '../lib/ninjaTraderBridge';
+import { supabase } from '../lib/supabase';
 
 // Convert event time from database format (HH:mm:ss±offset) to local timezone
 const convertEventTimeToLocal = (timeStr: string): string => {
@@ -115,6 +116,73 @@ const ActiveAccounts: React.FC = () => {
     return ninjaTraderAccount;
   };
 
+  const getMddConfiguration = async (
+    activeAccount: ActiveAccount,
+    account: AccountTable | undefined,
+  ): Promise<{ config?: MddConfiguration; error?: string }> => {
+    if (!account) {
+      return { config: undefined, error: 'No se encontró la cuenta para calcular el MDD.' };
+    }
+
+    if (activeAccount.stage === 'e1' && account.eval1_id != null) {
+      const { data, error } = await supabase
+        .from('evals')
+        .select('id, e_mdd_type, e_mdd_usd, e_highest_mdd_account')
+        .eq('id', account.eval1_id)
+        .maybeSingle();
+
+      if (error) {
+        return { config: undefined, error: `Error consultando evals.id=${account.eval1_id}: ${error.message}` };
+      }
+      if (!data) {
+        return {
+          config: undefined,
+          error: `Supabase no devolvió evals.id=${account.eval1_id}. Comprueba que la fila sea visible con la sesión actual (RLS) y que la app use el proyecto correcto.`,
+        };
+      }
+
+      return {
+        config: {
+          id: data.id,
+          mdd_type: data.e_mdd_type,
+          mdd_usd: data.e_mdd_usd,
+          highest_mdd_account: data.e_highest_mdd_account,
+        },
+        error: undefined,
+      };
+    }
+
+    if (activeAccount.stage === 'f' && account.funded_id != null) {
+      const { data, error } = await supabase
+        .from('funded')
+        .select('id, f_mdd_type, f_mdd_usd, f_highest_mdd_account')
+        .eq('id', account.funded_id)
+        .maybeSingle();
+
+      if (error) {
+        return { config: undefined, error: `Error consultando funded.id=${account.funded_id}: ${error.message}` };
+      }
+      if (!data) {
+        return {
+          config: undefined,
+          error: `Supabase no devolvió funded.id=${account.funded_id}. Comprueba que la fila sea visible con la sesión actual (RLS) y que la app use el proyecto correcto.`,
+        };
+      }
+
+      return {
+        config: {
+          id: data.id,
+          mdd_type: data.f_mdd_type,
+          mdd_usd: data.f_mdd_usd,
+          highest_mdd_account: data.f_highest_mdd_account,
+        },
+        error: undefined,
+      };
+    }
+
+    return { config: undefined, error: undefined };
+  };
+
   const syncAccountFromNinjaTrader = async (
     activeAccount: ActiveAccount,
     ninjaTraderAccount: NinjaTraderAccountSnapshot,
@@ -140,12 +208,55 @@ const ActiveAccounts: React.FC = () => {
       profit_days: (activeAccount.profit_days ?? 0) + (earnedProfitDay ? 1 : 0),
     };
 
+    let mddNotice: string | undefined;
+    if (ninjaTraderAccount.realizedPnl > 0) {
+      try {
+        const { config, error } = await getMddConfiguration(activeAccount, account);
+        if (error) {
+          mddNotice = error;
+        } else if (!config) {
+          mddNotice = activeAccount.stage === 'f'
+            ? `No hay configuración MDD disponible para la fase f (accounts.id=${account?.id ?? 'desconocido'}, accounts.funded_id=${account?.funded_id ?? 'NULL'}); se conservó el MDD actual.`
+            : `No hay configuración MDD disponible para la fase ${activeAccount.stage}; se conservó el MDD actual.`;
+        } else if (config.mdd_type !== 'static') {
+          const highestMddAccount = config.highest_mdd_account ?? account?.initial_balance ?? null;
+          if (
+            config.mdd_type === null
+            || config.mdd_usd === null
+            || highestMddAccount === null
+            || !Number.isFinite(config.mdd_usd)
+            || !Number.isFinite(highestMddAccount)
+          ) {
+            mddNotice = `La configuración MDD de la fase ${activeAccount.stage} no tiene valores válidos; se conservó el MDD actual.`;
+          } else {
+            const calculatedMdd = Math.min(
+              ninjaTraderAccount.cashValue - config.mdd_usd,
+              highestMddAccount,
+            );
+            updates.current_mdd = Math.max(
+              activeAccount.current_mdd ?? calculatedMdd,
+              calculatedMdd,
+            );
+          }
+        }
+      } catch (error) {
+        mddNotice = error instanceof Error
+          ? `Error consultando configuración MDD: ${error.message}`
+          : 'Error consultando configuración MDD.';
+      }
+    }
+
     try {
       const saved = await updateActiveAccount(activeAccount.ref, updates);
       if (!saved) {
         setSyncErrorsByRef(previous => ({
           ...previous,
           [activeAccount.ref]: 'No se pudieron guardar los cambios en Supabase.',
+        }));
+      } else if (mddNotice) {
+        setSyncErrorsByRef(previous => ({
+          ...previous,
+          [activeAccount.ref]: mddNotice,
         }));
       }
     } catch (error) {

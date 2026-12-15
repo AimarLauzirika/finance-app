@@ -64,7 +64,6 @@ const getInitialData = async (): Promise<{
   if (companiesRes.error) {
     console.error('Error fetching companies:', companiesRes.error);
   }
-
   const transactions = (transactionsRes.data || []).map((t: any) => ({
     id: t.id,
     type: t.type,
@@ -113,7 +112,15 @@ const getInitialData = async (): Promise<{
     title: e.title,
   }));
 
-  return { transactions, myAccounts, accounts, companies, activeAccounts, bankAccounts, economicEvents };
+  return {
+    transactions,
+    myAccounts,
+    accounts,
+    companies,
+    activeAccounts,
+    bankAccounts,
+    economicEvents,
+  };
 };
 
 
@@ -123,7 +130,15 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
 
   useEffect(() => {
     const loadData = async () => {
-      const { transactions, myAccounts, accounts, companies, activeAccounts, bankAccounts, economicEvents } = await getInitialData();
+      const {
+        transactions,
+        myAccounts,
+        accounts,
+        companies,
+        activeAccounts,
+        bankAccounts,
+        economicEvents,
+      } = await getInitialData();
       setState({
         transactions,
         myAccounts,

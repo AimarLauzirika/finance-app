@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Pencil, PlusCircle, Save, X, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Pencil, PlusCircle, RefreshCw, Save, X, Trash2 } from 'lucide-react';
 import { useFinance } from '../hooks/useFinance';
 import type { ActiveAccount, AccountTable, Company, MyAccount } from '../types';
 import { formatCurrency } from '../utils/formatters';
@@ -46,27 +46,26 @@ const ActiveAccounts: React.FC = () => {
   const [editValues, setEditValues] = useState<Partial<ActiveAccount>>({});
   const [entryDirection, setEntryDirection] = useState<'Largo' | 'Corto' | null>(null);
   const [isGeneratingEntry, setIsGeneratingEntry] = useState(false);
-  const [ninjaTraderConnectionByDisplayName, setNinjaTraderConnectionByDisplayName] = useState<Record<string, boolean>>({});
+  const [ninjaTraderAccounts, setNinjaTraderAccounts] = useState<NinjaTraderAccountSnapshot[]>([]);
+  const [syncingAccountRefs, setSyncingAccountRefs] = useState<Set<string>>(new Set());
+  const [syncErrorsByRef, setSyncErrorsByRef] = useState<Record<string, string>>({});
 
   const handleNinjaTraderSnapshot = useCallback((accounts: NinjaTraderAccountSnapshot[]) => {
-    const connectionByDisplayName: Record<string, boolean> = {};
-    accounts.forEach((account) => {
-      if (!(account.accountName in connectionByDisplayName)) {
-        connectionByDisplayName[account.accountName] = true;
-      }
-      connectionByDisplayName[account.accountName] =
-        connectionByDisplayName[account.accountName] && account.connectionStatus === 'Connected';
-    });
-    setNinjaTraderConnectionByDisplayName(previous => {
-      const previousNames = Object.keys(previous);
-      const currentNames = Object.keys(connectionByDisplayName);
+    setNinjaTraderAccounts(previous => {
       if (
-        previousNames.length === currentNames.length
-        && currentNames.every(name => previous[name] === connectionByDisplayName[name])
+        previous.length === accounts.length
+        && accounts.every(account => {
+          const previousAccount = previous.find(item => item.id === account.id);
+          return previousAccount
+            && previousAccount.connectionStatus === account.connectionStatus
+            && previousAccount.unrealizedPnl === account.unrealizedPnl
+            && previousAccount.realizedPnl === account.realizedPnl
+            && previousAccount.cashValue === account.cashValue;
+        })
       ) {
         return previous;
       }
-      return connectionByDisplayName;
+      return accounts;
     });
   }, []);
 
@@ -75,7 +74,11 @@ const ActiveAccounts: React.FC = () => {
       return null;
     }
 
-    const isConnected = ninjaTraderConnectionByDisplayName[activeAccount.nt_display_name] === true;
+    const matchingAccounts = ninjaTraderAccounts.filter(
+      account => account.accountName === activeAccount.nt_display_name,
+    );
+    const isConnected = matchingAccounts.length > 0
+      && matchingAccounts.every(account => account.connectionStatus === 'Connected');
     return (
       <span
         aria-label={`Cuenta NinjaTrader ${activeAccount.nt_display_name}: ${isConnected ? 'conectada' : 'desconectada'}`}
@@ -83,6 +86,80 @@ const ActiveAccounts: React.FC = () => {
         className={`h-2.5 w-2.5 flex-shrink-0 rounded-full ${isConnected ? 'bg-green-400 shadow-[0_0_8px_2px_rgba(74,222,128,0.65)]' : 'bg-green-950'}`}
       />
     );
+  };
+
+  const getSyncableNinjaTraderAccount = (activeAccount: ActiveAccount) => {
+    if (!activeAccount.nt_display_name) {
+      return undefined;
+    }
+
+    const matchingAccounts = ninjaTraderAccounts.filter(
+      account => account.accountName === activeAccount.nt_display_name,
+    );
+    if (matchingAccounts.length !== 1) {
+      return undefined;
+    }
+
+    const [ninjaTraderAccount] = matchingAccounts;
+    if (
+      ninjaTraderAccount.connectionStatus !== 'Connected'
+      || ninjaTraderAccount.unrealizedPnl !== 0
+      || ninjaTraderAccount.realizedPnl === null
+      || ninjaTraderAccount.realizedPnl === 0
+      || ninjaTraderAccount.cashValue === null
+      || ninjaTraderAccount.cashValue === activeAccount.balance
+    ) {
+      return undefined;
+    }
+
+    return ninjaTraderAccount;
+  };
+
+  const syncAccountFromNinjaTrader = async (
+    activeAccount: ActiveAccount,
+    ninjaTraderAccount: NinjaTraderAccountSnapshot,
+    account: AccountTable | undefined,
+    minDaysUsesProfit: boolean,
+  ) => {
+    if (ninjaTraderAccount.cashValue === null || ninjaTraderAccount.realizedPnl === null) {
+      return;
+    }
+
+    setSyncingAccountRefs(previous => new Set(previous).add(activeAccount.ref));
+    setSyncErrorsByRef(previous => {
+      const remainingErrors = { ...previous };
+      delete remainingErrors[activeAccount.ref];
+      return remainingErrors;
+    });
+
+    const profitDayTarget = Math.round(account?.a_profit_day_usd ?? 0);
+    const earnedProfitDay = minDaysUsesProfit && ninjaTraderAccount.realizedPnl >= profitDayTarget;
+    const updates: Partial<Omit<ActiveAccount, 'ref'>> = {
+      last_trade: format(new Date(), 'yyyy-MM-dd'),
+      balance: ninjaTraderAccount.cashValue,
+      profit_days: (activeAccount.profit_days ?? 0) + (earnedProfitDay ? 1 : 0),
+    };
+
+    try {
+      const saved = await updateActiveAccount(activeAccount.ref, updates);
+      if (!saved) {
+        setSyncErrorsByRef(previous => ({
+          ...previous,
+          [activeAccount.ref]: 'No se pudieron guardar los cambios en Supabase.',
+        }));
+      }
+    } catch (error) {
+      setSyncErrorsByRef(previous => ({
+        ...previous,
+        [activeAccount.ref]: error instanceof Error ? error.message : 'No se pudo sincronizar la cuenta.',
+      }));
+    } finally {
+      setSyncingAccountRefs(previous => {
+        const remainingRefs = new Set(previous);
+        remainingRefs.delete(activeAccount.ref);
+        return remainingRefs;
+      });
+    }
   };
 
   const generateEntry = () => {
@@ -231,7 +308,8 @@ const ActiveAccounts: React.FC = () => {
 
   const saveEdits = async () => {
     if (!editingRef) return;
-    await updateActiveAccount(editingRef, editValues);
+    const saved = await updateActiveAccount(editingRef, editValues);
+    if (!saved) return;
     setEditingRef(null);
     setEditValues({});
   };
@@ -309,6 +387,7 @@ const ActiveAccounts: React.FC = () => {
 
     const { threshold: minDaysThreshold, profitTarget: minDaysUsesProfit } = getMinDaysInfo(account, stage);
     const minDaysMet = (activeAccount.profit_days ?? 0) >= minDaysThreshold;
+    const ninjaTraderAccountToSync = getSyncableNinjaTraderAccount(activeAccount);
 
     // Determine progress bar color based on balance and minimum days
     let progressBarColor = 'bg-gray-600'; // Default: balance < target
@@ -471,6 +550,26 @@ const ActiveAccounts: React.FC = () => {
               </>
             ) : (
               <>
+                {ninjaTraderAccountToSync && (
+                  <button
+                    type="button"
+                    onClick={() => void syncAccountFromNinjaTrader(
+                      activeAccount,
+                      ninjaTraderAccountToSync,
+                      account,
+                      minDaysUsesProfit,
+                    )}
+                    disabled={syncingAccountRefs.has(activeAccount.ref)}
+                    className="rounded bg-emerald-800 px-2 py-1 text-sm font-medium text-emerald-100 hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    title="Actualizar balance, último trade y días mínimos desde NinjaTrader"
+                    aria-label={`Sincronizar ${accountName} con NinjaTrader`}
+                  >
+                    <RefreshCw
+                      size={16}
+                      className={syncingAccountRefs.has(activeAccount.ref) ? 'animate-spin' : ''}
+                    />
+                  </button>
+                )}
                 <button
                   onClick={() => startEditing(myAccount.ref)}
                   className="rounded bg-blue-600 px-2 py-1 text-sm font-medium hover:bg-blue-500"
@@ -492,6 +591,9 @@ const ActiveAccounts: React.FC = () => {
               </>
             )}
           </div>
+          {syncErrorsByRef[myAccount.ref] && (
+            <p role="alert" className="mt-1 text-xs text-red-400">{syncErrorsByRef[myAccount.ref]}</p>
+          )}
         </td>
       </tr>
     );

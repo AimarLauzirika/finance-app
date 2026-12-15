@@ -268,13 +268,14 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
 
     if (error) {
       console.error('Error updating active account:', error);
-      return;
+      return false;
     }
 
     setState(prev => ({
       ...prev,
       activeAccounts: prev.activeAccounts.map(a => (a.ref === ref ? { ...a, ...updates } : a)),
     }));
+    return true;
   };
 
   const assignNinjaTraderAccount = async (ref: string, displayName: string | null) => {

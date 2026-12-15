@@ -124,7 +124,12 @@ const NinjaTraderAccountsTable: React.FC<NinjaTraderAccountsTableProps> = ({ onA
           `Ref: ${account.ref}`,
         ].filter(Boolean).join(' - ');
         return { ref: account.ref, label };
-      });
+      })
+      .sort((a, b) => a.label.localeCompare(
+        b.label,
+        undefined,
+        { sensitivity: 'base', numeric: true },
+      ));
   }, [state.activeAccounts, state.myAccounts, state.accounts, state.companies]);
 
   const handleAssignmentChange = async (account: NinjaTraderAccountSnapshot, value: string) => {

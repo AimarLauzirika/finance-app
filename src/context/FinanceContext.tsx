@@ -249,13 +249,14 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
 
     if (error) {
       console.error('Error updating my_account:', error);
-      return;
+      return false;
     }
 
     setState(prev => ({
       ...prev,
       myAccounts: prev.myAccounts.map(a => (a.id === id ? { ...a, ...updates } : a)),
     }));
+    return true;
   };
 
   const updateTransaction = async (id: string, updates: Partial<Omit<Transaction, 'id'>>) => {

@@ -1,9 +1,9 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Pencil, PlusCircle, RefreshCw, Save, X, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, BadgeCheck, Pencil, PlusCircle, RefreshCw, Save, X, Trash2 } from 'lucide-react';
 import { useFinance } from '../hooks/useFinance';
 import type { ActiveAccount, AccountTable, Company, MddConfiguration, MyAccount } from '../types';
 import { formatCurrency } from '../utils/formatters';
-import { isToday, format, isFuture } from 'date-fns';
+import { isToday, format, isFuture, subDays } from 'date-fns';
 import NinjaTraderAccountsTable from './NinjaTraderAccountsTable';
 import type { NinjaTraderAccountSnapshot } from '../lib/ninjaTraderBridge';
 import { supabase } from '../lib/supabase';
@@ -38,6 +38,7 @@ const ActiveAccounts: React.FC = () => {
   const {
     state,
     addActiveAccount,
+    updateMyAccount,
     updateActiveAccount,
     closeAccount,
   } = useFinance();
@@ -49,6 +50,7 @@ const ActiveAccounts: React.FC = () => {
   const [isGeneratingEntry, setIsGeneratingEntry] = useState(false);
   const [ninjaTraderAccounts, setNinjaTraderAccounts] = useState<NinjaTraderAccountSnapshot[]>([]);
   const [syncingAccountRefs, setSyncingAccountRefs] = useState<Set<string>>(new Set());
+  const [passingEvalRefs, setPassingEvalRefs] = useState<Set<string>>(new Set());
   const [syncErrorsByRef, setSyncErrorsByRef] = useState<Record<string, string>>({});
 
   const handleNinjaTraderSnapshot = useCallback((accounts: NinjaTraderAccountSnapshot[]) => {
@@ -266,6 +268,79 @@ const ActiveAccounts: React.FC = () => {
       }));
     } finally {
       setSyncingAccountRefs(previous => {
+        const remainingRefs = new Set(previous);
+        remainingRefs.delete(activeAccount.ref);
+        return remainingRefs;
+      });
+    }
+  };
+
+  const markEvaluationAsPassed = async (
+    myAccount: MyAccount,
+    activeAccount: ActiveAccount,
+    account: AccountTable | undefined,
+  ) => {
+    setPassingEvalRefs(previous => new Set(previous).add(activeAccount.ref));
+    setSyncErrorsByRef(previous => {
+      const remainingErrors = { ...previous };
+      delete remainingErrors[activeAccount.ref];
+      return remainingErrors;
+    });
+
+    try {
+      if (!['e1', 'e2', 'e3'].includes(activeAccount.stage)) {
+        throw new Error('La cuenta ya no está en una fase de evaluación.');
+      }
+      if (!account || account.initial_balance == null || !Number.isFinite(account.initial_balance)) {
+        throw new Error('La cuenta no tiene un initial_balance válido.');
+      }
+      if (account.funded_id == null) {
+        throw new Error(`No hay funded_id asignado a accounts.id=${account.id}.`);
+      }
+
+      const { data: funded, error: fundedError } = await supabase
+        .from('funded')
+        .select('id, f_mdd_usd')
+        .eq('id', account.funded_id)
+        .maybeSingle();
+
+      if (fundedError) {
+        throw new Error(`No se pudo consultar funded.id=${account.funded_id}: ${fundedError.message}`);
+      }
+      if (!funded) {
+        throw new Error(`Supabase no devolvió funded.id=${account.funded_id}; comprueba RLS y el proyecto configurado.`);
+      }
+      if (funded.f_mdd_usd == null || !Number.isFinite(funded.f_mdd_usd)) {
+        throw new Error(`funded.id=${account.funded_id} no tiene un f_mdd_usd válido.`);
+      }
+
+      const calculatedMdd = account.initial_balance - funded.f_mdd_usd;
+      if (!Number.isFinite(calculatedMdd)) {
+        throw new Error('El MDD calculado no es un número válido.');
+      }
+
+      const evalPassSaved = await updateMyAccount(myAccount.id, { eval_pass: true });
+      if (!evalPassSaved) {
+        throw new Error('No se pudo guardar eval_pass en my_accounts.');
+      }
+
+      const saved = await updateActiveAccount(activeAccount.ref, {
+        stage: 'f',
+        last_trade: format(subDays(new Date(), 1), 'yyyy-MM-dd'),
+        current_mdd: calculatedMdd,
+        balance: account.initial_balance,
+        target_account: 0,
+      });
+      if (!saved) {
+        throw new Error('eval_pass quedó guardado, pero no se pudieron guardar los cambios en my_active_accounts. Puedes volver a pulsar el botón.');
+      }
+    } catch (error) {
+      setSyncErrorsByRef(previous => ({
+        ...previous,
+        [activeAccount.ref]: error instanceof Error ? error.message : 'No se pudo marcar la evaluación como superada.',
+      }));
+    } finally {
+      setPassingEvalRefs(previous => {
         const remainingRefs = new Set(previous);
         remainingRefs.delete(activeAccount.ref);
         return remainingRefs;
@@ -661,6 +736,21 @@ const ActiveAccounts: React.FC = () => {
               </>
             ) : (
               <>
+                {['e1', 'e2', 'e3'].includes(activeAccount.stage) && (
+                  <button
+                    type="button"
+                    onClick={() => void markEvaluationAsPassed(myAccount, activeAccount, account)}
+                    disabled={passingEvalRefs.has(activeAccount.ref) || syncingAccountRefs.has(activeAccount.ref)}
+                    className="rounded bg-amber-500 px-2 py-1 text-sm font-medium text-gray-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+                    title="Marcar evaluación como superada"
+                    aria-label={`Marcar evaluación como superada para ${accountName}`}
+                  >
+                    <BadgeCheck
+                      size={16}
+                      className={passingEvalRefs.has(activeAccount.ref) ? 'animate-pulse' : ''}
+                    />
+                  </button>
+                )}
                 {ninjaTraderAccountToSync && (
                   <button
                     type="button"
@@ -670,7 +760,7 @@ const ActiveAccounts: React.FC = () => {
                       account,
                       minDaysUsesProfit,
                     )}
-                    disabled={syncingAccountRefs.has(activeAccount.ref)}
+                    disabled={syncingAccountRefs.has(activeAccount.ref) || passingEvalRefs.has(activeAccount.ref)}
                     className="rounded bg-emerald-800 px-2 py-1 text-sm font-medium text-emerald-100 hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                     title="Actualizar balance, último trade y días mínimos desde NinjaTrader"
                     aria-label={`Sincronizar ${accountName} con NinjaTrader`}

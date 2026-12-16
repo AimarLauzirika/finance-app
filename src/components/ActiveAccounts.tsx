@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, BadgeCheck, Pencil, PlusCircle, RefreshCw, Save, X, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, BadgeCheck, Banknote, Pencil, PlusCircle, RefreshCw, Save, X, Trash2 } from 'lucide-react';
 import { useFinance } from '../hooks/useFinance';
 import type { ActiveAccount, AccountTable, Company, MddConfiguration, MyAccount } from '../types';
 import { formatCurrency } from '../utils/formatters';
@@ -37,6 +37,7 @@ const convertEventTimeToLocal = (timeStr: string): string => {
 const ActiveAccounts: React.FC = () => {
   const {
     state,
+    addTransaction,
     addActiveAccount,
     updateMyAccount,
     updateActiveAccount,
@@ -52,6 +53,12 @@ const ActiveAccounts: React.FC = () => {
   const [syncingAccountRefs, setSyncingAccountRefs] = useState<Set<string>>(new Set());
   const [passingEvalRefs, setPassingEvalRefs] = useState<Set<string>>(new Set());
   const [syncErrorsByRef, setSyncErrorsByRef] = useState<Record<string, string>>({});
+  const [payoutAccount, setPayoutAccount] = useState<MyAccount | null>(null);
+  const [payoutAmount, setPayoutAmount] = useState('');
+  const [payoutDate, setPayoutDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [payoutInfo, setPayoutInfo] = useState('');
+  const [payoutError, setPayoutError] = useState('');
+  const [isSavingPayout, setIsSavingPayout] = useState(false);
 
   const handleNinjaTraderSnapshot = useCallback((accounts: NinjaTraderAccountSnapshot[]) => {
     setNinjaTraderAccounts(previous => {
@@ -189,7 +196,7 @@ const ActiveAccounts: React.FC = () => {
     activeAccount: ActiveAccount,
     ninjaTraderAccount: NinjaTraderAccountSnapshot,
     account: AccountTable | undefined,
-    minDaysUsesProfit: boolean,
+    profitDayTarget: number | null,
   ) => {
     if (ninjaTraderAccount.cashValue === null || ninjaTraderAccount.realizedPnl === null) {
       return;
@@ -202,8 +209,8 @@ const ActiveAccounts: React.FC = () => {
       return remainingErrors;
     });
 
-    const profitDayTarget = Math.round(account?.a_profit_day_usd ?? 0);
-    const earnedProfitDay = minDaysUsesProfit && ninjaTraderAccount.realizedPnl >= profitDayTarget;
+    const earnedProfitDay = profitDayTarget !== null
+      && ninjaTraderAccount.realizedPnl >= profitDayTarget;
     const updates: Partial<Omit<ActiveAccount, 'ref'>> = {
       last_trade: format(new Date(), 'yyyy-MM-dd'),
       balance: ninjaTraderAccount.cashValue,
@@ -348,6 +355,52 @@ const ActiveAccounts: React.FC = () => {
     }
   };
 
+  const openPayoutForm = (myAccount: MyAccount) => {
+    setPayoutAccount(myAccount);
+    setPayoutAmount('');
+    setPayoutDate(format(new Date(), 'yyyy-MM-dd'));
+    setPayoutInfo('');
+    setPayoutError('');
+  };
+
+  const savePayout = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!payoutAccount || isSavingPayout) return;
+
+    const parsedAmount = Number(payoutAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || !/^\d+(\.\d{1,2})?$/.test(payoutAmount)) {
+      setPayoutError('Introduce una cantidad mayor que cero y con un máximo de dos decimales.');
+      return;
+    }
+    if (!payoutDate) {
+      setPayoutError('La fecha es obligatoria.');
+      return;
+    }
+
+    setIsSavingPayout(true);
+    setPayoutError('');
+    try {
+      const transaction = await addTransaction({
+        type: 'payout',
+        amount: parsedAmount,
+        date: payoutDate,
+        my_account_id: payoutAccount.id,
+        info: payoutInfo.trim() || undefined,
+      });
+
+      if (!transaction) {
+        setPayoutError('No se pudo guardar la transacción. Revisa la conexión y vuelve a intentarlo.');
+        return;
+      }
+
+      setPayoutAccount(null);
+    } catch (error) {
+      setPayoutError(error instanceof Error ? error.message : 'No se pudo guardar la transacción.');
+    } finally {
+      setIsSavingPayout(false);
+    }
+  };
+
   const generateEntry = () => {
     const [randomValue] = crypto.getRandomValues(new Uint8Array(1));
     const newEntryDirection = (randomValue & 1) === 0 ? 'Largo' : 'Corto';
@@ -466,23 +519,42 @@ const ActiveAccounts: React.FC = () => {
     setEditValues({});
   };
 
-  const getMinDaysInfo = (account: AccountTable | undefined, stage: string) => {
-    if (!account) return { threshold: 0, profitTarget: false };
+  const getFundedProfitDayConfiguration = (account: AccountTable | undefined) => {
+    if (account?.funded_id == null) return undefined;
+    return state.fundedProfitDayConfigurations.find(
+      configuration => String(configuration.id) === String(account.funded_id),
+    );
+  };
+
+  const getMinDaysInfo = (
+    account: AccountTable | undefined,
+    stage: string,
+    fundedConfiguration: ReturnType<typeof getFundedProfitDayConfiguration>,
+  ) => {
+    if (!account) return { threshold: 0, profitTarget: false, profitTargetUsd: null };
 
     if (stage?.startsWith('e')) {
       const profitDays = account.e_min_profit_days ?? 0;
       if (profitDays > 0) {
-        return { threshold: profitDays, profitTarget: true };
+        return {
+          threshold: profitDays,
+          profitTarget: true,
+          profitTargetUsd: account.a_profit_day_usd ?? null,
+        };
       }
-      return { threshold: account.e_min_days ?? 0, profitTarget: false };
+      return { threshold: account.e_min_days ?? 0, profitTarget: false, profitTargetUsd: null };
     }
 
-    const fundProfitDays = account.f_min_profit_days ?? 0;
+    const fundProfitDays = fundedConfiguration?.f_min_profit_days ?? 0;
     if (fundProfitDays > 0) {
-      return { threshold: fundProfitDays, profitTarget: true };
+      return {
+        threshold: fundProfitDays,
+        profitTarget: true,
+        profitTargetUsd: fundedConfiguration?.f_profit_day_usd ?? null,
+      };
     }
     const fMinDays = (account as AccountTable & { f_min_days?: number }).f_min_days ?? 0;
-    return { threshold: fMinDays, profitTarget: false };
+    return { threshold: fMinDays, profitTarget: false, profitTargetUsd: null };
   };
 
   // Helper to check if a row should show the pulse indicator
@@ -571,7 +643,13 @@ const ActiveAccounts: React.FC = () => {
       stage = '';
     }
 
-    const { threshold: minDaysThreshold, profitTarget: minDaysUsesProfit } = getMinDaysInfo(account, stage);
+    const fundedProfitDayConfiguration = getFundedProfitDayConfiguration(account);
+    const {
+      threshold: minDaysThreshold,
+      profitTarget: minDaysUsesProfit,
+      profitTargetUsd,
+    } = getMinDaysInfo(account, stage, fundedProfitDayConfiguration);
+    const minDaysProfitTarget = minDaysUsesProfit ? profitTargetUsd : null;
     const minDaysMet = (activeAccount.profit_days ?? 0) >= minDaysThreshold;
     const ninjaTraderAccountToSync = getSyncableNinjaTraderAccount(activeAccount);
 
@@ -699,7 +777,7 @@ const ActiveAccounts: React.FC = () => {
             ) : (
               <span className="text-gray-300">
                 {activeAccount.profit_days ?? 0} / {minDaysThreshold}
-                {minDaysUsesProfit && ` de $${Math.round(account?.a_profit_day_usd ?? 0)}`}
+                {minDaysUsesProfit && profitTargetUsd !== null && ` de $${Math.round(profitTargetUsd)}`}
               </span>
             )
           ) : (
@@ -736,10 +814,25 @@ const ActiveAccounts: React.FC = () => {
               </>
             ) : (
               <>
+                {activeAccount.stage === 'f' && (
+                  <button
+                    type="button"
+                    onClick={() => openPayoutForm(myAccount)}
+                    className="rounded bg-green-700 px-2 py-1 text-sm font-medium text-green-100 hover:bg-green-600"
+                    title="Crear transacción de retiro"
+                    aria-label={`Crear transacción de retiro para ${accountName}`}
+                  >
+                    <Banknote size={16} />
+                  </button>
+                )}
                 {['e1', 'e2', 'e3'].includes(activeAccount.stage) && (
                   <button
                     type="button"
-                    onClick={() => void markEvaluationAsPassed(myAccount, activeAccount, account)}
+                    onClick={() => {
+                      if (window.confirm('¿Confirmas que esta cuenta ha superado la evaluación? Se actualizarán la fase, el MDD, el balance, la fecha del último trade y eval_pass.')) {
+                        void markEvaluationAsPassed(myAccount, activeAccount, account);
+                      }
+                    }}
                     disabled={passingEvalRefs.has(activeAccount.ref) || syncingAccountRefs.has(activeAccount.ref)}
                     className="rounded bg-amber-500 px-2 py-1 text-sm font-medium text-gray-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
                     title="Marcar evaluación como superada"
@@ -758,7 +851,7 @@ const ActiveAccounts: React.FC = () => {
                       activeAccount,
                       ninjaTraderAccountToSync,
                       account,
-                      minDaysUsesProfit,
+                      minDaysProfitTarget,
                     )}
                     disabled={syncingAccountRefs.has(activeAccount.ref) || passingEvalRefs.has(activeAccount.ref)}
                     className="rounded bg-emerald-800 px-2 py-1 text-sm font-medium text-emerald-100 hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
@@ -864,7 +957,12 @@ const ActiveAccounts: React.FC = () => {
     const autoClose = company?.auto_close !== false;
     const dddSoftBreach = company?.ddd_soft_breach === true;
 
-    const { threshold: minDaysThreshold, profitTarget: minDaysUsesProfit } = getMinDaysInfo(account, stage);
+    const fundedProfitDayConfiguration = getFundedProfitDayConfiguration(account);
+    const {
+      threshold: minDaysThreshold,
+      profitTarget: minDaysUsesProfit,
+      profitTargetUsd,
+    } = getMinDaysInfo(account, stage, fundedProfitDayConfiguration);
     const minDaysMet = (activeAccount.profit_days ?? 0) >= minDaysThreshold;
 
     // Determine progress bar color based on balance and minimum days
@@ -925,7 +1023,7 @@ const ActiveAccounts: React.FC = () => {
           {minDaysThreshold > 0 ? (
             <span className="text-gray-300">
               {activeAccount.profit_days ?? 0} / {minDaysThreshold}
-              {minDaysUsesProfit && ` de $${Math.round(account?.a_profit_day_usd ?? 0)}`}
+              {minDaysUsesProfit && profitTargetUsd !== null && ` de $${Math.round(profitTargetUsd)}`}
             </span>
           ) : (
             <span className="text-gray-500">-</span>
@@ -1095,6 +1193,107 @@ const ActiveAccounts: React.FC = () => {
           </>
         )}
       </div>
+
+      {payoutAccount && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
+          role="presentation"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget && !isSavingPayout) {
+              setPayoutAccount(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="payout-form-title"
+            className="w-full max-w-md rounded-lg bg-gray-900 p-6 shadow-xl"
+          >
+            <div className="mb-5 flex items-center justify-between">
+              <div>
+                <h3 id="payout-form-title" className="text-lg font-semibold text-gray-200">
+                  Crear retiro
+                </h3>
+                <p className="text-sm text-gray-400">Cuenta {payoutAccount.ref}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPayoutAccount(null)}
+                disabled={isSavingPayout}
+                className="text-gray-400 hover:text-gray-200 disabled:opacity-50"
+                aria-label="Cancelar y cerrar"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <form onSubmit={savePayout} className="space-y-4">
+              <div>
+                <label htmlFor="payout-amount" className="mb-1 block text-sm text-gray-300">
+                  Cantidad (USD)
+                </label>
+                <input
+                  id="payout-amount"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  required
+                  autoFocus
+                  value={payoutAmount}
+                  onChange={event => setPayoutAmount(event.target.value)}
+                  className="w-full rounded bg-gray-800 px-3 py-2 text-gray-100"
+                  placeholder="0.00"
+                />
+              </div>
+              <div>
+                <label htmlFor="payout-date" className="mb-1 block text-sm text-gray-300">
+                  Fecha
+                </label>
+                <input
+                  id="payout-date"
+                  type="date"
+                  required
+                  value={payoutDate}
+                  onChange={event => setPayoutDate(event.target.value)}
+                  className="w-full rounded bg-gray-800 px-3 py-2 text-gray-100"
+                />
+              </div>
+              <div>
+                <label htmlFor="payout-info" className="mb-1 block text-sm text-gray-300">
+                  Información adicional (opcional)
+                </label>
+                <textarea
+                  id="payout-info"
+                  rows={3}
+                  value={payoutInfo}
+                  onChange={event => setPayoutInfo(event.target.value)}
+                  className="w-full resize-none rounded bg-gray-800 px-3 py-2 text-gray-100"
+                />
+              </div>
+              {payoutError && (
+                <p role="alert" className="text-sm text-red-400">{payoutError}</p>
+              )}
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPayoutAccount(null)}
+                  disabled={isSavingPayout}
+                  className="rounded bg-gray-700 px-4 py-2 text-gray-200 hover:bg-gray-600 disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingPayout}
+                  className="rounded bg-green-700 px-4 py-2 font-medium text-white hover:bg-green-600 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isSavingPayout ? 'Guardando...' : 'Guardar retiro'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <NinjaTraderAccountsTable onAccountsSnapshot={handleNinjaTraderSnapshot} />
     </div>

@@ -42,6 +42,12 @@ export interface MddConfiguration {
   highest_mdd_account: number | null;
 }
 
+export interface FundedProfitDayConfiguration {
+  id: number;
+  f_min_profit_days: number | null;
+  f_profit_day_usd: number | null;
+}
+
 export interface MyAccount {
   id: string;
   account_id: number;
@@ -88,6 +94,7 @@ export interface FinanceState {
   activeAccounts: ActiveAccount[];
   bankAccounts: BankAccount[];
   economicEvents: EconomicEvent[];
+  fundedProfitDayConfigurations: FundedProfitDayConfiguration[];
 }
 
 export type FinanceAction =

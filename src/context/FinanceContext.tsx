@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
-import type { FinanceState, Transaction, MyAccount, AccountTable, Company, ActiveAccount, BankAccount, EconomicEvent } from '../types';
+import type { FinanceState, Transaction, MyAccount, AccountTable, Company, ActiveAccount, BankAccount, EconomicEvent, FundedProfitDayConfiguration } from '../types';
 import { FinanceContext } from './FinanceContextObject';
 import { supabase } from '../lib/supabase';
 
@@ -13,6 +13,7 @@ const initialState: FinanceState = {
   activeAccounts: [],
   bankAccounts: [],
   economicEvents: [],
+  fundedProfitDayConfigurations: [],
 };
 
 // Load initial data from Supabase
@@ -24,8 +25,9 @@ const getInitialData = async (): Promise<{
   activeAccounts: ActiveAccount[];
   bankAccounts: BankAccount[];
   economicEvents: EconomicEvent[];
+  fundedProfitDayConfigurations: FundedProfitDayConfiguration[];
 }> => {
-  const [transactionsRes, myAccountsRes, accountsRes, companiesRes, activeAccountsRes, bankAccountsRes, economicEventsRes] = await Promise.all([
+  const [transactionsRes, myAccountsRes, accountsRes, companiesRes, activeAccountsRes, bankAccountsRes, economicEventsRes, fundedProfitDaysRes] = await Promise.all([
     supabase
       .from('transactions')
       .select('*')
@@ -50,6 +52,9 @@ const getInitialData = async (): Promise<{
     supabase
       .from('economic_events')
       .select('*'),
+    supabase
+      .from('funded')
+      .select('id, f_min_profit_days, f_profit_day_usd'),
   ]);
 
   if (transactionsRes.error) {
@@ -63,6 +68,9 @@ const getInitialData = async (): Promise<{
   }
   if (companiesRes.error) {
     console.error('Error fetching companies:', companiesRes.error);
+  }
+  if (fundedProfitDaysRes.error) {
+    console.error('Error fetching funded profit-day configuration:', fundedProfitDaysRes.error);
   }
   const transactions = (transactionsRes.data || []).map((t: any) => ({
     id: t.id,
@@ -112,6 +120,12 @@ const getInitialData = async (): Promise<{
     title: e.title,
   }));
 
+  const fundedProfitDayConfigurations = (fundedProfitDaysRes.data || []).map(item => ({
+    id: item.id,
+    f_min_profit_days: item.f_min_profit_days,
+    f_profit_day_usd: item.f_profit_day_usd,
+  }));
+
   return {
     transactions,
     myAccounts,
@@ -120,6 +134,7 @@ const getInitialData = async (): Promise<{
     activeAccounts,
     bankAccounts,
     economicEvents,
+    fundedProfitDayConfigurations,
   };
 };
 
@@ -138,6 +153,7 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
         activeAccounts,
         bankAccounts,
         economicEvents,
+        fundedProfitDayConfigurations,
       } = await getInitialData();
       setState({
         transactions,
@@ -147,6 +163,7 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
         activeAccounts,
         bankAccounts,
         economicEvents,
+        fundedProfitDayConfigurations,
       });
     };
     loadData();

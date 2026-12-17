@@ -88,10 +88,31 @@ const Calendar: React.FC = () => {
     return total;
   }, [calendarDays, currentDate, getDayResult]);
 
-  const monthAverage = useMemo(() => {
-    const daysInMonth = eachDayOfInterval({ start: monthStart, end: monthEnd }).length;
-    return daysInMonth > 0 ? monthResult / daysInMonth : 0;
-  }, [monthResult, monthStart, monthEnd]);
+  const monthlyIncomeAndExpenses = useMemo(() => {
+    const monthKey = format(currentDate, 'yyyy-MM');
+    let income = 0;
+    let expenses = 0;
+
+    state.transactions.forEach(tx => {
+      if (!tx.date.startsWith(monthKey)) return;
+
+      if (tx.type === 'payout' || tx.type === 'dividends') {
+        income += tx.amount;
+      } else if (
+        tx.type === 'buy_account'
+        || tx.type === 'reset_account'
+        || tx.type === 'activation_fee'
+        || tx.type === 'renew_subscription'
+        || tx.type === 'VPS'
+        || tx.type === 'income_tax'
+        || tx.type === 'data'
+      ) {
+        expenses += tx.amount;
+      }
+    });
+
+    return { income, expenses };
+  }, [currentDate, state.transactions]);
 
   // Yearly / quarterly / monthly aggregates for Year view
   const yearAggregates = useMemo(() => {
@@ -347,21 +368,21 @@ const Calendar: React.FC = () => {
       {viewMode === 'month' ? (
         <div className="grid grid-cols-3 gap-4 mb-6">
           <div className="bg-gray-800 p-4 rounded-lg text-center">
-            <p className="text-xs text-gray-400 mb-1">Total Mes</p>
+            <p className="text-xs text-gray-400 mb-1">Beneficios</p>
             <p className={`text-lg font-bold ${getColorClass(monthResult)}`}>
               {formatCurrency(monthResult)}
             </p>
           </div>
           <div className="bg-gray-800 p-4 rounded-lg text-center">
-            <p className="text-xs text-gray-400 mb-1">Media Diaria</p>
-            <p className={`text-lg font-bold ${getColorClass(monthAverage)}`}>
-              {formatCurrency(monthAverage)}
+            <p className="text-xs text-gray-400 mb-1">Ingresos</p>
+            <p className={`text-lg font-bold ${getColorClass(monthlyIncomeAndExpenses.income)}`}>
+              {formatCurrency(monthlyIncomeAndExpenses.income)}
             </p>
           </div>
           <div className="bg-gray-800 p-4 rounded-lg text-center">
-            <p className="text-xs text-gray-400 mb-1">Días Positivos</p>
-            <p className="text-lg font-bold text-gray-300">
-              {calendarDays.filter(day => isSameMonth(day, currentDate) && getDayResult(day) > 0).length}
+            <p className="text-xs text-gray-400 mb-1">Gastos</p>
+            <p className={`text-lg font-bold ${getColorClass(-monthlyIncomeAndExpenses.expenses)}`}>
+              {formatCurrency(monthlyIncomeAndExpenses.expenses)}
             </p>
           </div>
         </div>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
+import { format, subDays } from 'date-fns';
 import type { FinanceState, Transaction, MyAccount, AccountTable, Company, ActiveAccount, BankAccount, EconomicEvent, FundedProfitDayConfiguration } from '../types';
 import { FinanceContext } from './FinanceContextObject';
 import { supabase } from '../lib/supabase';
@@ -221,7 +222,7 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
     }));
   };
 
-  const addMyAccount = async (account: Omit<MyAccount, 'id'> & { cost?: number }) => {
+  const addMyAccount = async (account: Omit<MyAccount, 'id'> & { cost?: number }): Promise<MyAccount> => {
     const { cost, ...accountData } = account;
     const { data, error } = await supabase
       .from('my_accounts')
@@ -234,17 +235,98 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
       throw new Error(error.message || 'Error al agregar la cuenta. Verifica que la referencia sea única.');
     }
 
-    // Add to state
+    const cleanupInsertedMyAccount = async (message: string) => {
+      const { error: cleanupError } = await supabase
+        .from('my_accounts')
+        .delete()
+        .eq('id', data.id);
+      return cleanupError
+        ? `${message} No se pudo revertir la nueva cuenta: ${cleanupError.message}`
+        : message;
+    };
+
+    let newActiveAccount: ActiveAccount | undefined;
+    if (data.state === 'active') {
+      const { data: accountDetails, error: accountError } = await supabase
+        .from('accounts')
+        .select('id, initial_balance, eval1_id')
+        .eq('id', data.account_id)
+        .maybeSingle();
+
+      if (accountError || !accountDetails) {
+        const reason = accountError?.message ?? `no se encontró accounts.id=${data.account_id}`;
+        throw new Error(await cleanupInsertedMyAccount(`No se pudo consultar la cuenta (${reason}).`));
+      }
+      if (accountDetails.initial_balance == null || !Number.isFinite(accountDetails.initial_balance)) {
+        throw new Error(await cleanupInsertedMyAccount(
+          `No se pudo activar la cuenta: accounts.id=${data.account_id} no tiene un initial_balance válido.`,
+        ));
+      }
+      if (accountDetails.eval1_id == null) {
+        throw new Error(await cleanupInsertedMyAccount(
+          `No se pudo activar la cuenta: accounts.id=${data.account_id} no tiene eval1_id asignado.`,
+        ));
+      }
+
+      const { data: evaluation, error: evaluationError } = await supabase
+        .from('evals')
+        .select('id, e_mdd_usd, e_target_usd')
+        .eq('id', accountDetails.eval1_id)
+        .maybeSingle();
+
+      if (evaluationError || !evaluation) {
+        const reason = evaluationError?.message ?? `no se encontró evals.id=${accountDetails.eval1_id}`;
+        throw new Error(await cleanupInsertedMyAccount(
+          `No se pudo cargar la configuración de evaluación (${reason}).`,
+        ));
+      }
+      if (
+        evaluation.e_mdd_usd == null
+        || !Number.isFinite(evaluation.e_mdd_usd)
+        || evaluation.e_target_usd == null
+        || !Number.isFinite(evaluation.e_target_usd)
+      ) {
+        throw new Error(await cleanupInsertedMyAccount(
+          `evals.id=${evaluation.id} debe tener e_mdd_usd y e_target_usd válidos para activar la cuenta.`,
+        ));
+      }
+
+      const today = new Date();
+      newActiveAccount = {
+        ref: data.ref,
+        stage: 'e1',
+        last_trade: format(subDays(today, 1), 'yyyy-MM-dd'),
+        withdrawal_date: format(today, 'yyyy-MM-dd'),
+        balance: accountDetails.initial_balance,
+        current_mdd: accountDetails.initial_balance - evaluation.e_mdd_usd,
+        target_account: evaluation.e_target_usd,
+        profit_days: 0,
+      };
+
+      const { error: activeAccountError } = await supabase
+        .from('my_active_accounts')
+        .insert([newActiveAccount]);
+
+      if (activeAccountError) {
+        throw new Error(await cleanupInsertedMyAccount(
+          `No se pudo crear el registro de cuenta activa: ${activeAccountError.message}.`,
+        ));
+      }
+    }
+
+    const newMyAccount: MyAccount = {
+      id: data.id,
+      account_id: data.account_id,
+      date: data.date,
+      ref: data.ref,
+      state: data.state,
+      eval_pass: data.eval_pass,
+    };
+
     setState(prev => ({
       ...prev,
-      myAccounts: [...prev.myAccounts, {
-        id: data.id,
-        account_id: data.account_id,
-        date: data.date,
-        ref: data.ref,
-        state: data.state,
-        eval_pass: data.eval_pass,
-      }],
+      myAccounts: [...prev.myAccounts, newMyAccount],
+      activeAccounts: newActiveAccount ? [...prev.activeAccounts, newActiveAccount] : prev.activeAccounts,
     }));
 
     const costValue = cost ?? 0;
@@ -256,6 +338,8 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
         my_account_id: data.id,
       });
     }
+
+    return newMyAccount;
   };
 
   const updateMyAccount = async (id: string, updates: Partial<Omit<MyAccount, 'id'>>) => {

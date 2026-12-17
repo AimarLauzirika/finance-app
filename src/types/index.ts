@@ -105,7 +105,7 @@ export type FinanceContextValue = {
   state: FinanceState;
   addTransaction: (transaction: Omit<Transaction, 'id'>) => Promise<Transaction | undefined>;
   deleteTransaction: (id: string) => Promise<void>;
-  addMyAccount: (account: Omit<MyAccount, 'id'> & { cost?: number }) => Promise<void>;
+  addMyAccount: (account: Omit<MyAccount, 'id'> & { cost?: number }) => Promise<MyAccount>;
   updateMyAccount: (id: string, updates: Partial<Omit<MyAccount, 'id'>>) => Promise<boolean>;
   updateTransaction: (id: string, updates: Partial<Omit<Transaction, 'id'>>) => Promise<void>;
   addActiveAccount: (account: ActiveAccount) => Promise<void>;

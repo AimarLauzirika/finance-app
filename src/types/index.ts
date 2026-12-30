@@ -16,6 +16,7 @@ export interface Company {
   close_time?: string;
   auto_close?: boolean;
   ddd_soft_breach?: boolean;
+  algorithmic_allowed?: boolean;
 }
 
 export interface AccountTable {
@@ -24,6 +25,8 @@ export interface AccountTable {
   company_id: number;
   initial_balance?: number | null;
   eval1_id?: number | null;
+  eval2_id?: number | null;
+  eval3_id?: number | null;
   funded_id?: number | null;
   f_min_profit_days?: number;
   e_min_profit_days?: number;
@@ -33,6 +36,14 @@ export interface AccountTable {
   news_minutes?: number;
   e_ddd_usd?: number;
   f_ddd_usd?: number;
+}
+
+export interface EvaluationConfiguration {
+  id: number;
+  e_target_usd: number | null;
+  e_consistency_pct: number | null;
+  e_ddd_usd: number | null;
+  e_ddd_soft_breach: boolean | null;
 }
 
 export interface MddConfiguration {
@@ -48,6 +59,15 @@ export interface FundedProfitDayConfiguration {
   f_profit_day_usd: number | null;
 }
 
+export interface PurchaseInvoice {
+  id: string;
+  storage_path: string;
+  original_filename: string;
+  mime_type: string | null;
+  size_bytes: number;
+  created_at: string;
+}
+
 export interface MyAccount {
   id: string;
   account_id: number;
@@ -56,6 +76,8 @@ export interface MyAccount {
   state: 'active' | 'closed' | 'pending';
   eval_pass?: boolean;
   cost?: number;
+  invoice_id?: string | null;
+  receipt_required?: boolean;
 }
 
 export interface ActiveAccount {
@@ -94,7 +116,10 @@ export interface FinanceState {
   activeAccounts: ActiveAccount[];
   bankAccounts: BankAccount[];
   economicEvents: EconomicEvent[];
+  evaluationConfigurations: EvaluationConfiguration[];
   fundedProfitDayConfigurations: FundedProfitDayConfiguration[];
+  purchaseInvoices: PurchaseInvoice[];
+  purchaseInvoiceLoadError: string | null;
 }
 
 export type FinanceAction =
@@ -103,6 +128,9 @@ export type FinanceAction =
 
 export type FinanceContextValue = {
   state: FinanceState;
+  uploadPurchaseInvoice: (file: File) => Promise<PurchaseInvoice>;
+  replaceAccountPurchaseInvoice: (accountId: string, file: File) => Promise<string | null>;
+  deleteUnassignedPurchaseInvoice: (invoiceId: string) => Promise<boolean>;
   addTransaction: (transaction: Omit<Transaction, 'id'>) => Promise<Transaction | undefined>;
   deleteTransaction: (id: string) => Promise<void>;
   addMyAccount: (account: Omit<MyAccount, 'id'> & { cost?: number }) => Promise<MyAccount>;

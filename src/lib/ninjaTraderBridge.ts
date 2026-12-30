@@ -7,6 +7,7 @@ export interface NinjaTraderAccountSnapshot {
   isSimulated: boolean;
   unrealizedPnl: number | null;
   realizedPnl: number | null;
+  grossRealizedPnl: number | null;
   cashValue: number | null;
   unavailableValues: string[];
 }
@@ -30,6 +31,7 @@ const isAccountSnapshot = (value: unknown): value is NinjaTraderAccountSnapshot 
   && typeof value.isSimulated === 'boolean'
   && (typeof value.unrealizedPnl === 'number' || value.unrealizedPnl === null)
   && (typeof value.realizedPnl === 'number' || value.realizedPnl === null)
+  && (typeof value.grossRealizedPnl === 'number' || value.grossRealizedPnl === null)
   && (typeof value.cashValue === 'number' || value.cashValue === null)
   && Array.isArray(value.unavailableValues)
   && value.unavailableValues.every(item => typeof item === 'string');

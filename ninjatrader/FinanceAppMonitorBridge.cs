@@ -305,6 +305,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 },
                 { "unrealizedPnl", ReadMetric(account, AccountItem.UnrealizedProfitLoss, unavailableValues) },
                 { "realizedPnl", ReadMetric(account, AccountItem.RealizedProfitLoss, unavailableValues) },
+                { "grossRealizedPnl", ReadMetric(account, AccountItem.GrossRealizedProfitLoss, unavailableValues) },
                 { "cashValue", ReadMetric(account, AccountItem.CashValue, unavailableValues) },
                 { "unavailableValues", unavailableValues }
             };

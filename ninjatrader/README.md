@@ -23,6 +23,7 @@ The service binds only to IPv4 loopback, accepts only read-only `GET` requests t
 
 - `Unrealized PnL`: NinjaTrader `AccountItem.UnrealizedProfitLoss`, USD.
 - `Realized PnL`: NinjaTrader `AccountItem.RealizedProfitLoss`, USD (current session).
+- `Gross Realized PnL`: NinjaTrader `AccountItem.GrossRealizedProfitLoss`, USD (current session).
 - `Cash value`: NinjaTrader `AccountItem.CashValue`, USD.
 - Simulation classification is inferred from an account name beginning with `Sim` or a connection name containing `sim`; review this classification for your provider.
 - Assignments are stored in `my_active_accounts.nt_display_name`. This intentionally uses NinjaTrader's display name; if two connections expose the same display name, they cannot be distinguished by this field.

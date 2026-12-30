@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { format, subDays } from 'date-fns';
-import type { FinanceState, Transaction, MyAccount, AccountTable, Company, ActiveAccount, BankAccount, EconomicEvent, FundedProfitDayConfiguration } from '../types';
+import type { FinanceState, Transaction, MyAccount, AccountTable, Company, ActiveAccount, BankAccount, EconomicEvent, EvaluationConfiguration, FundedProfitDayConfiguration, PurchaseInvoice } from '../types';
 import { FinanceContext } from './FinanceContextObject';
 import { supabase } from '../lib/supabase';
 
@@ -14,7 +14,10 @@ const initialState: FinanceState = {
   activeAccounts: [],
   bankAccounts: [],
   economicEvents: [],
+  evaluationConfigurations: [],
   fundedProfitDayConfigurations: [],
+  purchaseInvoices: [],
+  purchaseInvoiceLoadError: null,
 };
 
 // Load initial data from Supabase
@@ -26,9 +29,12 @@ const getInitialData = async (): Promise<{
   activeAccounts: ActiveAccount[];
   bankAccounts: BankAccount[];
   economicEvents: EconomicEvent[];
+  evaluationConfigurations: EvaluationConfiguration[];
   fundedProfitDayConfigurations: FundedProfitDayConfiguration[];
+  purchaseInvoices: PurchaseInvoice[];
+  purchaseInvoiceLoadError: string | null;
 }> => {
-  const [transactionsRes, myAccountsRes, accountsRes, companiesRes, activeAccountsRes, bankAccountsRes, economicEventsRes, fundedProfitDaysRes] = await Promise.all([
+  const [transactionsRes, myAccountsRes, accountsRes, companiesRes, activeAccountsRes, bankAccountsRes, economicEventsRes, evaluationsRes, fundedProfitDaysRes, purchaseInvoicesRes] = await Promise.all([
     supabase
       .from('transactions')
       .select('*')
@@ -54,8 +60,15 @@ const getInitialData = async (): Promise<{
       .from('economic_events')
       .select('*'),
     supabase
+      .from('evals')
+      .select('id, e_target_usd, e_consistency_pct, e_ddd_usd, e_ddd_soft_breach'),
+    supabase
       .from('funded')
       .select('id, f_min_profit_days, f_profit_day_usd'),
+    supabase
+      .from('purchase_invoices')
+      .select('id, storage_path, original_filename, mime_type, size_bytes, created_at')
+      .order('created_at', { ascending: false }),
   ]);
 
   if (transactionsRes.error) {
@@ -73,6 +86,12 @@ const getInitialData = async (): Promise<{
   if (fundedProfitDaysRes.error) {
     console.error('Error fetching funded profit-day configuration:', fundedProfitDaysRes.error);
   }
+  if (evaluationsRes.error) {
+    console.error('Error fetching evaluation trading configuration:', evaluationsRes.error);
+  }
+  if (purchaseInvoicesRes.error) {
+    console.error('Error fetching purchase invoices:', purchaseInvoicesRes.error);
+  }
   const transactions = (transactionsRes.data || []).map((t: any) => ({
     id: t.id,
     type: t.type,
@@ -89,6 +108,8 @@ const getInitialData = async (): Promise<{
     ref: a.ref,
     state: a.state,
     eval_pass: a.eval_pass,
+    invoice_id: a.invoice_id ?? null,
+    receipt_required: a.receipt_required ?? false,
   }));
 
   const activeAccounts = (activeAccountsRes.data || []).map((a: any) => ({
@@ -121,11 +142,20 @@ const getInitialData = async (): Promise<{
     title: e.title,
   }));
 
+  const evaluationConfigurations = (evaluationsRes.data || []).map(item => ({
+    id: item.id,
+    e_target_usd: item.e_target_usd,
+    e_consistency_pct: item.e_consistency_pct,
+    e_ddd_usd: item.e_ddd_usd,
+    e_ddd_soft_breach: item.e_ddd_soft_breach,
+  }));
+
   const fundedProfitDayConfigurations = (fundedProfitDaysRes.data || []).map(item => ({
     id: item.id,
     f_min_profit_days: item.f_min_profit_days,
     f_profit_day_usd: item.f_profit_day_usd,
   }));
+  const purchaseInvoices = (purchaseInvoicesRes.data || []) as PurchaseInvoice[];
 
   return {
     transactions,
@@ -135,7 +165,10 @@ const getInitialData = async (): Promise<{
     activeAccounts,
     bankAccounts,
     economicEvents,
+    evaluationConfigurations,
     fundedProfitDayConfigurations,
+    purchaseInvoices,
+    purchaseInvoiceLoadError: purchaseInvoicesRes.error?.message ?? null,
   };
 };
 
@@ -154,7 +187,10 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
         activeAccounts,
         bankAccounts,
         economicEvents,
+        evaluationConfigurations,
         fundedProfitDayConfigurations,
+        purchaseInvoices,
+        purchaseInvoiceLoadError,
       } = await getInitialData();
       setState({
         transactions,
@@ -164,7 +200,10 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
         activeAccounts,
         bankAccounts,
         economicEvents,
+        evaluationConfigurations,
         fundedProfitDayConfigurations,
+        purchaseInvoices,
+        purchaseInvoiceLoadError,
       });
     };
     loadData();
@@ -203,6 +242,53 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
     }));
 
     return newTransaction;
+  };
+
+  const uploadPurchaseInvoice = async (file: File): Promise<PurchaseInvoice> => {
+    if (file.size <= 0) {
+      throw new Error('El archivo está vacío.');
+    }
+
+    const extension = file.name.match(/\.([a-zA-Z0-9]+)$/)?.[1];
+    const storagePath = `${crypto.randomUUID()}${extension ? `.${extension.toLowerCase()}` : ''}`;
+    const { error: uploadError } = await supabase.storage
+      .from('purchase-invoices')
+      .upload(storagePath, file, {
+        contentType: file.type || undefined,
+        upsert: false,
+      });
+
+    if (uploadError) {
+      throw new Error(`No se pudo subir la factura: ${uploadError.message}`);
+    }
+
+    const { data, error: insertError } = await supabase
+      .from('purchase_invoices')
+      .insert({
+        storage_path: storagePath,
+        original_filename: file.name,
+        mime_type: file.type || null,
+        size_bytes: file.size,
+      })
+      .select('id, storage_path, original_filename, mime_type, size_bytes, created_at')
+      .single();
+
+    if (insertError) {
+      const { error: cleanupError } = await supabase.storage
+        .from('purchase-invoices')
+        .remove([storagePath]);
+      const cleanupMessage = cleanupError
+        ? ` No se pudo eliminar el archivo subido (${cleanupError.message}).`
+        : '';
+      throw new Error(`No se pudo guardar la factura: ${insertError.message}.${cleanupMessage}`);
+    }
+
+    const invoice = data as PurchaseInvoice;
+    setState(previous => ({
+      ...previous,
+      purchaseInvoices: [invoice, ...previous.purchaseInvoices],
+    }));
+    return invoice;
   };
 
   const deleteTransaction = async (id: string) => {
@@ -299,7 +385,7 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
         withdrawal_date: format(today, 'yyyy-MM-dd'),
         balance: accountDetails.initial_balance,
         current_mdd: accountDetails.initial_balance - evaluation.e_mdd_usd,
-        target_account: evaluation.e_target_usd,
+        target_account: accountDetails.initial_balance + evaluation.e_target_usd,
         profit_days: 0,
       };
 
@@ -321,6 +407,8 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
       ref: data.ref,
       state: data.state,
       eval_pass: data.eval_pass,
+      invoice_id: data.invoice_id ?? null,
+      receipt_required: data.receipt_required ?? false,
     };
 
     setState(prev => ({
@@ -343,13 +431,19 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
   };
 
   const updateMyAccount = async (id: string, updates: Partial<Omit<MyAccount, 'id'>>) => {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('my_accounts')
       .update(updates)
-      .eq('id', id);
+      .eq('id', id)
+      .select('id')
+      .maybeSingle();
 
     if (error) {
       console.error('Error updating my_account:', error);
+      return false;
+    }
+    if (!data) {
+      console.error(`No my_account found while updating id=${id}.`);
       return false;
     }
 
@@ -358,6 +452,130 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
       myAccounts: prev.myAccounts.map(a => (a.id === id ? { ...a, ...updates } : a)),
     }));
     return true;
+  };
+
+  const deleteUnassignedPurchaseInvoice = async (invoiceId: string): Promise<boolean> => {
+    const { data: linkedAccounts, error: linkError } = await supabase
+      .from('my_accounts')
+      .select('id')
+      .eq('invoice_id', invoiceId)
+      .limit(1);
+
+    if (linkError) {
+      throw new Error(`No se pudo comprobar si la factura sigue asignada: ${linkError.message}`);
+    }
+    if (!linkedAccounts) {
+      throw new Error('Supabase no devolvió las referencias de cuentas necesarias para comprobar la factura.');
+    }
+    if (linkedAccounts.length > 0) {
+      return false;
+    }
+
+    const { data: invoice, error: invoiceError } = await supabase
+      .from('purchase_invoices')
+      .select('storage_path')
+      .eq('id', invoiceId)
+      .maybeSingle();
+
+    if (invoiceError) {
+      throw new Error(`No se pudieron cargar los datos de la factura: ${invoiceError.message}`);
+    }
+    if (!invoice) {
+      throw new Error('No se encontró el registro de la factura en Supabase.');
+    }
+
+    const { error: storageError } = await supabase.storage
+      .from('purchase-invoices')
+      .remove([invoice.storage_path]);
+
+    if (storageError) {
+      throw new Error(`No se pudo eliminar el archivo de la factura: ${storageError.message}`);
+    }
+
+    const { data: deletedInvoice, error: deleteError } = await supabase
+      .from('purchase_invoices')
+      .delete()
+      .eq('id', invoiceId)
+      .select('id')
+      .maybeSingle();
+
+    if (deleteError) {
+      throw new Error(`Se eliminó el archivo, pero no el registro de la factura: ${deleteError.message}`);
+    }
+    if (!deletedInvoice) {
+      throw new Error('Se eliminó el archivo, pero no se pudo confirmar la eliminación del registro de la factura.');
+    }
+
+    setState(previous => ({
+      ...previous,
+      purchaseInvoices: previous.purchaseInvoices.filter(item => item.id !== invoiceId),
+    }));
+    return true;
+  };
+
+  const replaceAccountPurchaseInvoice = async (
+    accountId: string,
+    file: File,
+  ): Promise<string | null> => {
+    const { data: currentAccount, error: accountError } = await supabase
+      .from('my_accounts')
+      .select('invoice_id')
+      .eq('id', accountId)
+      .maybeSingle();
+
+    if (accountError) {
+      throw new Error(`No se pudo consultar la factura actual: ${accountError.message}`);
+    }
+    if (!currentAccount) {
+      throw new Error('No se encontró la cuenta a la que se quiere cambiar la factura.');
+    }
+
+    const previousInvoiceId = typeof currentAccount.invoice_id === 'string'
+      ? currentAccount.invoice_id
+      : null;
+    const uploadedInvoice = await uploadPurchaseInvoice(file);
+    const { data: updatedAccount, error: updateError } = await supabase
+      .from('my_accounts')
+      .update({ invoice_id: uploadedInvoice.id })
+      .eq('id', accountId)
+      .select('id')
+      .maybeSingle();
+
+    if (updateError || !updatedAccount) {
+      let cleanupMessage = '';
+      try {
+        const deleted = await deleteUnassignedPurchaseInvoice(uploadedInvoice.id);
+        if (!deleted) {
+          cleanupMessage = ' La factura nueva no se eliminó porque ya está asignada a otra cuenta.';
+        }
+      } catch (cleanupError) {
+        const reason = cleanupError instanceof Error ? cleanupError.message : 'Error desconocido.';
+        cleanupMessage = ` No se pudo limpiar la factura nueva: ${reason}`;
+      }
+
+      const reason = updateError?.message ?? 'No se encontró la cuenta al guardar el cambio.';
+      throw new Error(`No se pudo asignar la factura nueva (${reason}); la factura actual se conservó.${cleanupMessage}`);
+    }
+
+    setState(previous => ({
+      ...previous,
+      myAccounts: previous.myAccounts.map(account => (
+        account.id === accountId
+          ? { ...account, invoice_id: uploadedInvoice.id }
+          : account
+      )),
+    }));
+
+    if (previousInvoiceId && previousInvoiceId !== uploadedInvoice.id) {
+      try {
+        await deleteUnassignedPurchaseInvoice(previousInvoiceId);
+      } catch (cleanupError) {
+        const reason = cleanupError instanceof Error ? cleanupError.message : 'Error desconocido.';
+        return `La factura se cambió, pero no se pudo eliminar la anterior: ${reason}`;
+      }
+    }
+
+    return null;
   };
 
   const updateTransaction = async (id: string, updates: Partial<Omit<Transaction, 'id'>>) => {
@@ -496,6 +714,9 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
   return (
     <FinanceContext.Provider value={{
       state,
+      uploadPurchaseInvoice,
+      replaceAccountPurchaseInvoice,
+      deleteUnassignedPurchaseInvoice,
       addTransaction,
       deleteTransaction,
       addMyAccount,

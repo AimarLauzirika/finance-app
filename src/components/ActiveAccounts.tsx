@@ -8,6 +8,29 @@ import NinjaTraderAccountsTable from './NinjaTraderAccountsTable';
 import type { NinjaTraderAccountSnapshot } from '../lib/ninjaTraderBridge';
 import { supabase } from '../lib/supabase';
 
+const getThirdFriday = (year: number, month: number): Date => {
+  const firstDayOfWeek = new Date(year, month, 1).getDay();
+  const firstFriday = 1 + ((5 - firstDayOfWeek + 7) % 7);
+  return new Date(year, month, firstFriday + 14);
+};
+
+const getCurrentNqContract = (today: Date): string => {
+  const quarterlyMonths = [2, 5, 8, 11];
+  const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+
+  for (let year = today.getFullYear(); year <= today.getFullYear() + 1; year += 1) {
+    for (const month of quarterlyMonths) {
+      const expirationDate = getThirdFriday(year, month);
+      const rollDate = new Date(year, month, expirationDate.getDate() - 8);
+      if (todayDate < rollDate) {
+        return `${String(month + 1).padStart(2, '0')}-${String(year).slice(-2)}`;
+      }
+    }
+  }
+
+  throw new Error('No se pudo determinar el contrato trimestral vigente de NQ.');
+};
+
 // Convert event time from database format (HH:mm:ss±offset) to local timezone
 const convertEventTimeToLocal = (timeStr: string): string => {
   // Parse format like '08:30:00-04' or '14:30:00+02'
@@ -59,6 +82,7 @@ const ActiveAccounts: React.FC = () => {
   const [payoutInfo, setPayoutInfo] = useState('');
   const [payoutError, setPayoutError] = useState('');
   const [isSavingPayout, setIsSavingPayout] = useState(false);
+  const currentNqContract = getCurrentNqContract(new Date());
 
   const handleNinjaTraderSnapshot = useCallback((accounts: NinjaTraderAccountSnapshot[]) => {
     setNinjaTraderAccounts(previous => {
@@ -70,6 +94,7 @@ const ActiveAccounts: React.FC = () => {
             && previousAccount.connectionStatus === account.connectionStatus
             && previousAccount.unrealizedPnl === account.unrealizedPnl
             && previousAccount.realizedPnl === account.realizedPnl
+            && previousAccount.grossRealizedPnl === account.grossRealizedPnl
             && previousAccount.cashValue === account.cashValue;
         })
       ) {
@@ -114,8 +139,8 @@ const ActiveAccounts: React.FC = () => {
     if (
       ninjaTraderAccount.connectionStatus !== 'Connected'
       || ninjaTraderAccount.unrealizedPnl !== 0
-      || ninjaTraderAccount.realizedPnl === null
-      || ninjaTraderAccount.realizedPnl === 0
+      || ninjaTraderAccount.grossRealizedPnl === null
+      || ninjaTraderAccount.grossRealizedPnl === 0
       || ninjaTraderAccount.cashValue === null
       || ninjaTraderAccount.cashValue === activeAccount.balance
     ) {
@@ -589,6 +614,7 @@ const ActiveAccounts: React.FC = () => {
   const renderEstadoRow = (myAccount: MyAccount) => {
     const activeAccount = activeAccountMap[myAccount.ref];
     const account = state.accounts.find(a => a.id === myAccount.account_id);
+    const company = companiesById2[account?.company_id ?? 0];
     const accountName = account?.name ?? 'Desconocida';
     const companyShortName = account ? companiesById[account.company_id] ?? 'Unknown' : 'Unknown';
     const companyName = account ? companiesByIdLong[account.company_id] ?? 'Unknown' : 'Unknown';
@@ -597,6 +623,9 @@ const ActiveAccounts: React.FC = () => {
     const progress = activeAccount?.target_account
       ? (activeAccount.balance - (activeAccount.current_mdd ?? 0)) / (activeAccount.target_account - (activeAccount.current_mdd ?? 0))
       : 0;
+    const isMddBreached = activeAccount
+      ? activeAccount.balance < (activeAccount.current_mdd ?? 0)
+      : false;
 
     if (!activeAccount) {
       return (
@@ -622,7 +651,7 @@ const ActiveAccounts: React.FC = () => {
                 )}
                 <div>
                   <p className="text-gray-200">{accountName}</p>
-                  <p className="text-xs text-gray-500">{companyName}</p>
+                  <p className={company?.algorithmic_allowed ? 'text-xs text-orange-400' : 'text-xs text-gray-500'}>{companyName}</p>
                 </div>
               </div>
               <button
@@ -654,8 +683,8 @@ const ActiveAccounts: React.FC = () => {
     const ninjaTraderAccountToSync = getSyncableNinjaTraderAccount(activeAccount);
 
     // Determine progress bar color based on balance and minimum days
-    let progressBarColor = 'bg-gray-600'; // Default: balance < target
-    if (progress >= 1) {
+    let progressBarColor = isMddBreached ? 'bg-red-500' : 'bg-gray-600'; // Default: balance < target
+    if (!isMddBreached && progress >= 1) {
       progressBarColor = minDaysMet ? 'bg-green-500' : 'bg-blue-500';
     }
 
@@ -681,7 +710,7 @@ const ActiveAccounts: React.FC = () => {
             )}
             <div>
               <p className="text-gray-200 font-medium">{accountName}</p>
-              <p className="text-xs text-gray-500">{companyName}</p>
+              <p className={company?.algorithmic_allowed ? 'text-xs text-orange-400' : 'text-xs text-gray-500'}>{companyName}</p>
             </div>
           </div>
         </td>
@@ -788,7 +817,7 @@ const ActiveAccounts: React.FC = () => {
           <div className="w-full bg-gray-800 rounded-full h-2">
             <div
               className={`h-full rounded-full ${progressBarColor}`}
-              style={{ width: `${Math.min(progress * 100, 100)}%` }}
+              style={{ width: isMddBreached ? '100%' : `${Math.min(progress * 100, 100)}%` }}
             />
           </div>
           <p className="text-xs text-gray-400 mt-1">{Math.round(progress * 100)}% - {formatCurrency(activeAccount.balance - (activeAccount.current_mdd ?? 0))} / {formatCurrency((activeAccount.target_account ?? 0) - activeAccount.balance)}</p>
@@ -854,7 +883,7 @@ const ActiveAccounts: React.FC = () => {
                       minDaysProfitTarget,
                     )}
                     disabled={syncingAccountRefs.has(activeAccount.ref) || passingEvalRefs.has(activeAccount.ref)}
-                    className="rounded bg-emerald-800 px-2 py-1 text-sm font-medium text-emerald-100 hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded bg-violet-800 px-2 py-1 text-sm font-medium text-violet-100 hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
                     title="Actualizar balance, último trade y días mínimos desde NinjaTrader"
                     aria-label={`Sincronizar ${accountName} con NinjaTrader`}
                   >
@@ -904,6 +933,9 @@ const ActiveAccounts: React.FC = () => {
     const progress = activeAccount?.target_account
       ? (activeAccount.balance - (activeAccount.current_mdd ?? 0)) / (activeAccount.target_account - (activeAccount.current_mdd ?? 0))
       : 0;
+    const isMddBreached = activeAccount
+      ? activeAccount.balance < (activeAccount.current_mdd ?? 0)
+      : false;
 
     if (!activeAccount) {
       return (
@@ -924,7 +956,7 @@ const ActiveAccounts: React.FC = () => {
                 )}
                 <div>
                   <p className="text-gray-200">{accountName}</p>
-                  <p className="text-xs text-gray-500">{companyName}</p>
+                  <p className={company?.algorithmic_allowed ? 'text-xs text-orange-400' : 'text-xs text-gray-500'}>{companyName}</p>
                 </div>
               </div>
               <button
@@ -944,6 +976,44 @@ const ActiveAccounts: React.FC = () => {
     if (activeAccount.stage === null) {
       stage = '';
     }
+
+    const evaluationId = stage === 'e1'
+      ? account?.eval1_id
+      : stage === 'e2'
+        ? account?.eval2_id
+        : stage === 'e3'
+          ? account?.eval3_id
+          : undefined;
+    const evaluation = evaluationId == null
+      ? undefined
+      : state.evaluationConfigurations.find(config => config.id === evaluationId);
+    const isEvaluationStage = ['e1', 'e2', 'e3'].includes(stage);
+    const contractCount = account?.initial_balance === 100000 ? 3 : 2;
+    const targetProfit = activeAccount.target_account != null
+      ? activeAccount.target_account - activeAccount.balance + 20
+      : null;
+    let takeProfit: number | null = null;
+    if (targetProfit != null && evaluation) {
+      if (evaluation.e_consistency_pct == null) {
+        takeProfit = targetProfit;
+      } else if (
+        evaluation.e_target_usd != null
+        && Number.isFinite(evaluation.e_consistency_pct)
+        && Number.isFinite(evaluation.e_target_usd)
+      ) {
+        takeProfit = Math.min(
+          targetProfit,
+          evaluation.e_target_usd * (evaluation.e_consistency_pct / 100),
+        );
+      }
+    }
+    const stopLoss = evaluation?.e_ddd_usd != null
+      ? evaluation.e_ddd_soft_breach === true
+        ? evaluation.e_ddd_usd
+        : evaluation.e_ddd_usd - (100 * contractCount)
+      : activeAccount.current_mdd != null
+        ? activeAccount.balance - activeAccount.current_mdd + 500
+        : null;
 
     // Get DDD value based on stage
     let dddValue = 0;
@@ -966,8 +1036,8 @@ const ActiveAccounts: React.FC = () => {
     const minDaysMet = (activeAccount.profit_days ?? 0) >= minDaysThreshold;
 
     // Determine progress bar color based on balance and minimum days
-    let progressBarColor = 'bg-gray-600'; // Default: balance < target
-    if (progress >= 1) {
+    let progressBarColor = isMddBreached ? 'bg-red-500' : 'bg-gray-600'; // Default: balance < target
+    if (!isMddBreached && progress >= 1) {
       progressBarColor = minDaysMet ? 'bg-green-500' : 'bg-blue-500';
     }
 
@@ -993,7 +1063,7 @@ const ActiveAccounts: React.FC = () => {
             )}
             <div>
               <p className="text-gray-200 font-medium">{accountName}</p>
-              <p className="text-xs text-gray-500">{companyName}</p>
+              <p className={company?.algorithmic_allowed ? 'text-xs text-orange-400' : 'text-xs text-gray-500'}>{companyName}</p>
             </div>
           </div>
         </td>
@@ -1008,7 +1078,21 @@ const ActiveAccounts: React.FC = () => {
         </td>
         <td className="px-4 py-3 text-gray-300">{activeAccount.criteria ?? '-'}</td>
         <td className="px-4 py-3 text-center">
-          <span className="text-gray-500">-</span>
+          {isEvaluationStage ? (
+            <div className="space-y-0.5 text-xs text-gray-300">
+              <p>NQ {currentNqContract} · {contractCount} contratos</p>
+              {evaluationId == null || !evaluation ? (
+                <p className="text-amber-300">Configuración de evaluación no disponible</p>
+              ) : (
+                <>
+                  <p>TP: {takeProfit == null ? 'No disponible' : formatCurrency(takeProfit)}</p>
+                  <p>SL: {stopLoss == null ? 'No disponible' : formatCurrency(stopLoss)}</p>
+                </>
+              )}
+            </div>
+          ) : (
+            <span className="text-gray-500">-</span>
+          )}
         </td>
         <td className={`px-4 py-3 text-center ${hasNews ? 'text-red-400' : 'text-gray-300'}`}>
           {hasNews ? `${account?.news_minutes} min` : '-'}
@@ -1033,7 +1117,7 @@ const ActiveAccounts: React.FC = () => {
           <div className="w-full bg-gray-800 rounded-full h-2">
             <div
               className={`h-full rounded-full ${progressBarColor}`}
-              style={{ width: `${Math.min(progress * 100, 100)}%` }}
+              style={{ width: isMddBreached ? '100%' : `${Math.min(progress * 100, 100)}%` }}
             />
           </div>
           <p className="text-xs text-gray-400 mt-1">{Math.round(progress * 100)}% - {formatCurrency(activeAccount.balance - (activeAccount.current_mdd ?? 0))} / {formatCurrency((activeAccount.target_account ?? 0) - activeAccount.balance)}</p>
@@ -1177,7 +1261,7 @@ const ActiveAccounts: React.FC = () => {
                     <th className="px-4 py-3 text-left text-gray-300 font-semibold">Fase</th>
                     <th className="px-4 py-3 text-left text-gray-300 font-semibold">Ref</th>
                     <th className="px-4 py-3 text-left text-gray-300 font-semibold">Criterio</th>
-                    <th className="px-4 py-3 text-center text-gray-300 font-semibold">TP - SL</th>
+                    <th className="px-4 py-3 text-center text-gray-300 font-semibold">Parámetros</th>
                     <th className="px-4 py-3 text-center text-gray-300 font-semibold">Noticias</th>
                     <th className="px-4 py-3 text-center text-gray-300 font-semibold">Cierre</th>
                     <th className="px-4 py-3 text-center text-gray-300 font-semibold">DDD</th>
